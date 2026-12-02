@@ -17,7 +17,7 @@ Offline-first, web-based shop management for a sanitary shop. Core PHP 8 (no fra
 - **Security** — login, `password_hash`, secure sessions, CSRF on every POST, prepared statements, input validation, escaped output
 
 ## Run it (local, offline)
-
+   
 Aasan tareeqa (Roman Urdu):
 1. Python ya XAMPP ki zaroorat nahi — sirf PHP chahiye.
 2. Is folder mein terminal kholo aur chalao:
