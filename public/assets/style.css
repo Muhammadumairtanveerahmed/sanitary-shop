@@ -1,0 +1,16 @@
+body { background: #f4f6f9; }
+.sidebar { width: 230px; min-height: 100vh; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+.sidebar .nav-link { border-radius: 6px; margin-bottom: 2px; }
+.sidebar .nav-link:hover { background: rgba(255,255,255,.12); }
+.sidebar .nav-link.active { background: #0d6efd; }
+.card { border: none; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+@media print {
+  body * { visibility: hidden; }
+  #pos-receipt, #pos-receipt * { visibility: visible; }
+  #pos-receipt { position: absolute; left: 0; top: 0; width: 100%; display: block !important; }
+  .sidebar { display: none; }
+}
+@media (max-width: 768px) {
+  .sidebar { width: 100%; min-height: auto; height: auto; position: static; }
+  .d-flex { flex-direction: column; }
+}

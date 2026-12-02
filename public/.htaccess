@@ -1,0 +1,9 @@
+# Sanitary Shop — Apache hardening for the public web root.
+Options -Indexes
+<FilesMatch "\.(php|inc)$">
+  Require all granted
+</FilesMatch>
+# Deny direct access to sensitive files if they ever land here.
+<FilesMatch "(^\.|config\.local\.php|.*\.sqlite|.*\.db)$">
+  Require all denied
+</FilesMatch>

@@ -1,0 +1,139 @@
+<?php
+// REST API: JSON only. Session auth required. CSRF checked on POST.
+// Actions: list, search_products, create_sale, sync_push, sync_pull, pending_count
+require __DIR__ . '/../src/bootstrap.php';
+header('Content-Type: application/json');
+function api_out($data, int $code = 200): void { http_response_code($code); echo json_encode($data); exit; }
+function api_err(string $msg, int $code = 400): void { api_out(['ok' => false, 'error' => $msg], $code); }
+if (!current_user()) { api_err('Not logged in', 401); }
+$action = $_GET['action'] ?? $_POST['action'] ?? '';
+$input = json_decode(file_get_contents('php://input'), true) ?: [];
+if (is_array($input)) { $_POST = array_merge($_POST, $input); }
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $t = $_POST['csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    if (!hash_equals($_SESSION['csrf'] ?? '', (string)$t)) { api_err('CSRF token mismatch', 419); }
+}
+
+try {
+    if ($action === 'list') {
+        $entity = $_GET['entity'] ?? '';
+        $allowed = ['products','categories','customers','suppliers','sales','purchases','expenses'];
+        if (!in_array($entity, $allowed, true)) { api_err('Bad entity'); }
+        $rows = $db->query("SELECT * FROM $entity ORDER BY id DESC LIMIT 200")->fetchAll();
+        api_out(['ok' => true, 'rows' => $rows]);
+    }
+    if ($action === 'search_products') {
+        $q = '%' . ($_GET['q'] ?? '') . '%';
+        $s = $db->prepare("SELECT id, uuid, name, sku, sale_price, quantity FROM products WHERE name LIKE ? OR sku LIKE ? ORDER BY name LIMIT 20");
+        $s->execute([$q, $q]);
+        api_out(['ok' => true, 'rows' => $s->fetchAll()]);
+    }
+    if ($action === 'pending_count') {
+        $n = 0;
+        foreach (['products','sales','purchases','customers','suppliers','expenses','payments'] as $t) {
+            try { $n += (int)$db->query("SELECT COUNT(*) FROM $t WHERE sync_status='pending'")->fetchColumn(); } catch (Throwable $e) {}
+        }
+        api_out(['ok' => true, 'pending' => $n, 'online' => true]);
+    }
+    if ($action === 'create_sale') {
+        // Body: {customer_id, discount, payment_method, items:[{product_id, qty, price}], idempotency_key, uuid}
+        $items = $input['items'] ?? $_POST['items'] ?? [];
+        if (!is_array($items) || !$items) { api_err('Cart is empty'); }
+        $idem = (string)($input['idempotency_key'] ?? uuid());
+        $existing = $db->prepare("SELECT id, invoice_no, total FROM sales WHERE idempotency_key = ?");
+        $existing->execute([$idem]);
+        if ($row = $existing->fetch()) { api_out(['ok' => true, 'duplicate' => true, 'sale_id' => $row['id'], 'invoice_no' => $row['invoice_no'], 'total' => $row['total']]); }
+        $discount = (float)($input['discount'] ?? 0);
+        $subtotal = 0;
+        foreach ($items as $it) { $subtotal += (float)$it['price'] * (int)$it['qty']; }
+        $total = max($subtotal - $discount, 0);
+        $db->beginTransaction();
+        try {
+            $invoice = next_invoice($db, 'INV');
+            $saleUuid = (string)($input['uuid'] ?? uuid());
+            $db->prepare("INSERT INTO sales (uuid, invoice_no, customer_id, sale_date, subtotal, discount, total, payment_method, sync_status, idempotency_key) VALUES (?,?,?,?,?,?,?,?, 'synced', ?)")
+               ->execute([$saleUuid, $invoice, (int)($input['customer_id'] ?? 0) ?: null, today(), $subtotal, $discount, $total, (string)($input['payment_method'] ?? 'Cash'), $idem]);
+            $saleId = (int)$db->lastInsertId();
+            foreach ($items as $it) {
+                $pid = (int)$it['product_id']; $qty = (int)$it['qty']; $price = (float)$it['price'];
+                $p = $db->prepare("SELECT name, quantity FROM products WHERE id = ?");
+                $p->execute([$pid]); $prod = $p->fetch();
+                if (!$prod) { throw new RuntimeException('Product not found: ' . $pid); }
+                if ((int)$prod['quantity'] < $qty) { throw new RuntimeException('Not enough stock for ' . $prod['name']); }
+                $db->prepare("INSERT INTO sale_items (uuid, sale_id, product_id, product_name, qty, price) VALUES (?,?,?,?,?,?)")
+                   ->execute([uuid(), $saleId, $pid, $prod['name'], $qty, $price]);
+                // Stock is changed as a delta, never blindly overwritten.
+                $db->prepare("UPDATE products SET quantity = quantity - ?, updated_at = ? WHERE id = ?")->execute([$qty, now_ts(), $pid]);
+                record_stock_movement($db, $pid, -$qty, 'sale', 'sale', $saleId);
+            }
+            $db->commit();
+        } catch (Throwable $e) { $db->rollBack(); throw $e; }
+        log_sync($db, 'sales', $saleUuid, 'push', 'synced', $idem);
+        api_out(['ok' => true, 'sale_id' => $saleId, 'invoice_no' => $invoice, 'total' => $total]);
+    }
+    if ($action === 'sync_push') {
+        // Body: {entity, records:[{uuid, ..., idempotency_key}]} — idempotent per key.
+        $entity = (string)($input['entity'] ?? '');
+        $records = $input['records'] ?? [];
+        $allowed = ['products','customers','suppliers','expenses'];
+        if (!in_array($entity, $allowed, true) || !is_array($records)) { api_err('Bad sync payload'); }
+        $applied = 0; $skipped = 0;
+        foreach ($records as $r) {
+            $idem = (string)($r['idempotency_key'] ?? $r['uuid'] ?? uuid());
+            $chk = $db->prepare("SELECT id FROM sync_logs WHERE idempotency_key = ? AND status = 'synced'");
+            $chk->execute([$idem]);
+            if ($chk->fetch()) { $skipped++; continue; }
+            try {
+                // Portable upsert by uuid (works on MySQL and SQLite): never
+                // overwrite stock blindly — stock is only changed by sale/purchase deltas.
+                $exists = $db->prepare("SELECT id FROM $entity WHERE uuid = ?");
+                $exists->execute([(string)($r['uuid'] ?? '')]);
+                $row = $exists->fetch();
+                if ($entity === 'products') {
+                    if ($row) {
+                        $db->prepare("UPDATE products SET name=?, sku=?, category_id=?, purchase_price=?, sale_price=?, unit=?, min_stock=?, updated_at=? WHERE uuid=?")
+                           ->execute([$r['name'], $r['sku'] ?? null, $r['category_id'] ?? null, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5, now_ts(), $r['uuid']]);
+                    } else {
+                        $db->prepare("INSERT INTO products (uuid, name, sku, category_id, purchase_price, sale_price, quantity, unit, min_stock, sync_status) VALUES (?,?,?,?,?,?,?,?,?, 'synced')")
+                           ->execute([$r['uuid'], $r['name'], $r['sku'] ?? null, $r['category_id'] ?? null, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['quantity'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5]);
+                    }
+                } elseif ($entity === 'customers' || $entity === 'suppliers') {
+                    if ($row) {
+                        $db->prepare("UPDATE $entity SET name=?, phone=?, address=?, updated_at=? WHERE uuid=?")
+                           ->execute([$r['name'], $r['phone'] ?? '', $r['address'] ?? '', now_ts(), $r['uuid']]);
+                    } else {
+                        $db->prepare("INSERT INTO $entity (uuid, name, phone, address, sync_status) VALUES (?,?,?,?, 'synced')")
+                           ->execute([$r['uuid'], $r['name'], $r['phone'] ?? '', $r['address'] ?? '']);
+                    }
+                } elseif ($entity === 'expenses') {
+                    if ($row) {
+                        $db->prepare("UPDATE expenses SET category=?, amount=?, expense_date=?, note=?, updated_at=? WHERE uuid=?")
+                           ->execute([$r['category'], $r['amount'] ?? 0, $r['expense_date'] ?? today(), $r['note'] ?? '', now_ts(), $r['uuid']]);
+                    } else {
+                        $db->prepare("INSERT INTO expenses (uuid, category, amount, expense_date, note, sync_status) VALUES (?,?,?,?,?, 'synced')")
+                           ->execute([$r['uuid'], $r['category'], $r['amount'] ?? 0, $r['expense_date'] ?? today(), $r['note'] ?? '']);
+                    }
+                }
+                log_sync($db, $entity, (string)($r['uuid'] ?? ''), 'push', 'synced', $idem);
+                $applied++;
+            } catch (Throwable $e) {
+                log_sync($db, $entity, (string)($r['uuid'] ?? ''), 'push', 'failed', $idem, $e->getMessage());
+            }
+        }
+        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped]);
+    }
+    if ($action === 'sync_pull') {
+        $since = $_GET['since'] ?? '2000-01-01 00:00:00';
+        $out = [];
+        foreach (['products','categories','customers','suppliers'] as $t) {
+            $s = $db->prepare("SELECT * FROM $t WHERE updated_at > ? ORDER BY updated_at LIMIT 200");
+            $s->execute([$since]);
+            $out[$t] = $s->fetchAll();
+        }
+        api_out(['ok' => true, 'server_time' => now_ts(), 'changes' => $out]);
+    }
+    api_err('Unknown action', 404);
+} catch (Throwable $e) {
+    api_err($e->getMessage(), 500);
+}

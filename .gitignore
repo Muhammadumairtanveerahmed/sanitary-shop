@@ -1,0 +1,5 @@
+data/*.sqlite
+data/*.db
+data/config.local.php
+data/*.log
+.DS_Store
