@@ -15,6 +15,4 @@
 </div></div></div>
 <script src="assets/bootstrap.bundle.min.js"></script>
 <script src="assets/theme.js"></script>
-<script>
-  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('assets/sw.js').catch(function(){}); }
-</script></body></html>
+</body></html>

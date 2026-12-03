@@ -1,11 +1,18 @@
 // Service Worker — caches the app shell and assets so the shop works offline.
 // API calls and POSTs are never cached; they go to the network or fail fast
 // so the IndexedDB queue in sync.js can hold them.
-// NOTE: each file is cached on its own, so one failed fetch (e.g. a page
-// that redirects when logged out) never blocks the rest of the shell.
-var CACHE = 'sanitary-shop-v2';
+// NOTE: only static assets are pre-cached at install. Dynamic pages
+// (index.php?page=...) are NOT pre-cached here: the worker installs before
+// login, and a logged-out fetch of a page redirects to the login page, so
+// the login HTML would be cached under the wrong URL and shown offline
+// instead of the real page. Pages are cached after login by the background
+// prefetch in app.js (prefetchOfflinePages), when the user is logged in and
+// each page returns its real HTML. The fetch handler below also caches every
+// page the user visits while online.
+// Each file is cached on its own, so one failed fetch never blocks the rest.
+var CACHE = 'sanitary-shop-v3';
 var SHELL = [
-  './', 'index.php?page=login', 'index.php?page=dashboard', 'index.php?page=pos',
+  './',
   'assets/bootstrap.min.css', 'assets/bootstrap.bundle.min.js',
   'assets/style.css', 'assets/app.js', 'assets/sync.js', 'assets/theme.js',
   'assets/manifest.json'

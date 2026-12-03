@@ -246,4 +246,22 @@
     });
   }
   document.addEventListener('DOMContentLoaded', initOfflineForms);
+
+  // ---------- Offline page prefetch ----------
+  // Once per tab session, while online, fetch every app page in the
+  // background so the Service Worker caches them. Then every page opens
+  // offline — not just the ones the user happened to visit before.
+  // (The worker's fetch handler caches each successful GET.)
+  // This runs after login, so each page returns its real HTML instead of
+  // the login redirect the worker would cache at install time.
+  function prefetchOfflinePages() {
+    if (!navigator.onLine) return;
+    try { if (sessionStorage.getItem('sanitary-prefetch-done')) return; } catch (e) { return; }
+    var pages = ['dashboard', 'pos', 'products', 'categories', 'customers', 'suppliers', 'purchases', 'expenses', 'reports', 'settings'];
+    try { sessionStorage.setItem('sanitary-prefetch-done', '1'); } catch (e) {}
+    pages.forEach(function (p) {
+      fetch('index.php?page=' + p, { credentials: 'same-origin' }).catch(function () {});
+    });
+  }
+  document.addEventListener('DOMContentLoaded', prefetchOfflinePages);
 })();
