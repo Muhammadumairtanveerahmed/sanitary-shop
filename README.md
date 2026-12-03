@@ -55,7 +55,8 @@ Without MySQL the app uses the SQLite file `storage/sanitary_shop.sqlite` automa
 ```
 public/index.php        front controller, ?page= routing, login required
 public/api.php          REST API: list, search, create_sale, sync_push, sync_pull
-public/assets/          bootstrap.min.css/js (vendored), style.css, app.js, sync.js, theme.js (light/dark mode), sw.js, manifest.json
+public/sw.js            Service Worker at the ROOT (scope '/') + offline.html fallback
+public/assets/          bootstrap.min.css/js (vendored), style.css, app.js, sync.js, theme.js (light/dark mode), manifest.json, icon.svg
 config/app.php          settings: MySQL default + SQLite fallback, admin login
 src/bootstrap.php       sessions, security headers, DB init
 src/Core/db.php         PDO, schema creation, seed data, stock movements, sync logs
@@ -82,7 +83,7 @@ docs/                   architecture notes
 ## Notes / limits
 
 - Sync endpoints are built for this app's own server (`api.php`); there is no hosted cloud to sync to — MySQL is the cloud database when you point the app at one.
-- The Service Worker caches the app shell; API calls are network-only so offline sales are held in IndexedDB, not lost.
+- The Service Worker (`public/sw.js`, scope `/`) caches the app shell; API calls are network-only so offline sales are held in IndexedDB, not lost. **It only registers on HTTPS or localhost** — on the plain HTTP IP it cannot register, so use the DuckDNS domain + Certbot HTTPS from `deploy/DEPLOY.md` for offline to work.
 - Light / dark mode: the toggle button (top right, on every page and the login page) switches Bootstrap's `data-bs-theme`. The choice is saved in the browser (localStorage); a first-time visitor gets their system preference. The theme is applied by a tiny script in `<head>` so the page never flashes the wrong colours.
 - Offline forms: when there is no internet, saving a product, category, customer, supplier, expense or purchase (and deletes) does not fail — the record is saved in IndexedDB and queued, then pushed to the server automatically when the internet returns (idempotency keys stop duplicates). Sales were already queued this way; the other forms use the same queue now.
 - Default admin password is `admin12345` and must be changed on first login. Change it in production.

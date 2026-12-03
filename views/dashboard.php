@@ -19,15 +19,15 @@ foreach (['products','sales','purchases','customers','suppliers','expenses','pay
 $lowRows = $db->query("SELECT name, quantity, min_stock FROM products WHERE quantity <= min_stock ORDER BY quantity LIMIT 10")->fetchAll();
 $recent = $db->query("SELECT invoice_no, sale_date, customer_id, total FROM sales ORDER BY id DESC LIMIT 8")->fetchAll();
 $cards = [
-  ['Total Products', $totalProducts], ["Today's Sales (Rs)", money($todaySales)],
-  ['Total Purchases (Rs)', money($totalPurchases)], ["Today's Profit (Rs)", money($todayProfit)],
-  ['Low Stock Products', $lowStock], ['Total Customers', $totalCustomers],
-  ['Pending Sync Records', $pending],
+  ['Total Products', $totalProducts, null], ["Today's Sales (Rs)", money($todaySales), null],
+  ['Total Purchases (Rs)', money($totalPurchases), null], ["Today's Profit (Rs)", money($todayProfit), null],
+  ['Low Stock Products', $lowStock, null], ['Total Customers', $totalCustomers, null],
+  ['Pending Sync Records', $pending, 'dash-pending-sync'],
 ];
 ?>
 <div class="row g-3">
-<?php foreach ($cards as [$label, $val]): ?>
-  <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small"><?= e($label) ?></div><div class="fs-4 fw-bold"><?= e($val) ?></div></div></div></div>
+<?php foreach ($cards as [$label, $val, $cardId]): ?>
+  <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small"><?= e($label) ?></div><div class="fs-4 fw-bold"<?= $cardId ? ' id="' . e($cardId) . '"' : '' ?>><?= e($val) ?></div></div></div></div>
 <?php endforeach; ?>
 </div>
 <div class="row g-3 mt-1">

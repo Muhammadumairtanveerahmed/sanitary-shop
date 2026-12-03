@@ -56,7 +56,14 @@ $nav = [
 <script src="assets/sync.js"></script>
 <script src="assets/theme.js"></script>
 <script>
-  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('assets/sw.js').catch(function(){}); }
+  // Service Worker at the site ROOT (scope '/') so it controls every page,
+  // not just /assets/*. Only works on HTTPS or localhost — on the plain
+  // HTTP IP it simply does not register (see deploy/DEPLOY.md).
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      .then(function (reg) { console.log('[SW] registered, scope:', reg.scope); })
+      .catch(function (err) { console.log('[SW] registration failed:', err); });
+  }
 </script>
 </body>
 </html>

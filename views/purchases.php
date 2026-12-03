@@ -22,7 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (!$p) { throw new RuntimeException('Product not found.'); }
                     $db->prepare("INSERT INTO purchase_items (uuid, purchase_id, product_id, product_name, qty, price) VALUES (?,?,?,?,?,?)")
                        ->execute([uuid(), $pid, $prodId, $p['name'], $qty, $price]);
-                    $db->prepare("UPDATE products SET quantity = quantity + ?, cost_price = ?, updated_at = ? WHERE id = ?")->execute([$qty, $price, now_ts(), $prodId]);
+                    $db->prepare("UPDATE products SET quantity = quantity + ?, purchase_price = ?, updated_at = ? WHERE id = ?")->execute([$qty, $price, now_ts(), $prodId]);
                     record_stock_movement($db, $prodId, $qty, 'purchase', 'purchase', $pid);
                 }
                 $db->commit();

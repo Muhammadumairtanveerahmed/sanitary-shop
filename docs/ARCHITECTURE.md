@@ -22,9 +22,14 @@ sanitary-shop-web/
 ├── public/             Web root — the ONLY folder the web server serves.
 │   ├── index.php       Front controller: every page goes through here.
 │   ├── api.php         JSON REST API used by the app and by sync.
+│   ├── sw.js           Service Worker at the ROOT (scope '/') — the only
+│   │                    place a worker can control page navigations.
+│   ├── offline.html    Fallback page shown when offline and no cached page.
 │   ├── .htaccess       Apache hardening (no directory listing, no dotfiles).
-│   └── assets/         CSS/JS (Bootstrap vendored locally), Service Worker,
-│                       PWA manifest. No CDN, so it works offline.
+│   └── assets/         CSS/JS (Bootstrap vendored locally), PWA manifest,
+│                       app icon. No CDN, so it works offline. assets/sw.js
+│                       is only a retiring stub that unregisters the old
+│                       /assets/-scoped worker (see below).
 ├── config/
 │   └── app.php         All settings in one place. Secrets live in
 │                       storage/config.local.php (git-ignored) or env vars,
@@ -76,6 +81,38 @@ sanitary-shop-web/
    well as deletes. The server applies queued records idempotently
    (`api.php` `sync_push` / `create_sale` / `create_purchase`).
 
+## Service Worker — scope, HTTPS, and caching
+
+- **Root scope.** `public/sw.js` is served as `/sw.js` and registered
+  with `scope: '/'` from `views/layout.php` and from the login /
+  change-password pages. A worker under `assets/` only controls
+  `/assets/*` and can never serve page navigations — that was the
+  original offline failure. The old `assets/sw.js` is now a stub that
+  unregisters the retired worker and deletes its `sanitary-shop-v3`
+  cache. Cache name is versioned (`sanitary-shop-v4`); activate deletes
+  all older caches. `skipWaiting()` + `clients.claim()` are on.
+- **HTTPS is required.** Service Workers only register on HTTPS or
+  localhost. The live site's plain HTTP IP (`http://139.162.28.164/`)
+  can NEVER run the worker — offline only works on the DuckDNS domain
+  with Certbot HTTPS (`deploy/DEPLOY.md`). The code is HTTPS-ready (no
+  hard-coded `http://` URLs anywhere in the app) and the deploy script
+  takes an optional `DOMAIN` env var that sets `server_name` and
+  obtains a Let's Encrypt certificate. Nginx serves `/sw.js` with
+  `Cache-Control: no-cache` so browsers never run a stale worker.
+- **Install precaches static assets only** (bootstrap, style.css,
+  app.js, sync.js, theme.js, manifest.json, icon, offline.html) — never
+  pages, because a logged-out fetch would cache the login HTML under
+  the wrong URL.
+- **Fetch.** `api.php` is network-only, never cached. Navigations are
+  network-first and cached ONLY on a same-origin 200 response that was
+  not redirected (a 302 login redirect is never cached); the cache key
+  is the full URL including `?page=`. Offline, the cached page is
+  served, otherwise `offline.html`. Static assets are
+  stale-while-revalidate.
+- **Prefetch.** After login, `prefetchOfflinePages()` in `app.js`
+  fetches all 10 `?page=` URLs once per tab session (online only), so
+  the worker caches their real HTML and every page opens offline.
+
 ## Offline sync — how it behaves
 
 - **Retry.** A failed push increments `attempts` and stamps
@@ -97,9 +134,29 @@ sanitary-shop-web/
   (the server version wins). Records without a parseable `updated_at`
   apply as before. The client marks conflicted queue items `synced` so
   they never retry forever, and the badge shows the conflict count.
+- **Forms.** Every data-changing form (`data-offline-entity`) is
+  submitted with `fetch`, not a plain navigation: online, a 200 means
+  the save landed and the browser navigates to the server's redirect
+  URL; if the fetch throws (dead route — the `ERR_ADDRESS_UNREACHABLE`
+  case — even while `navigator.onLine` is true) the record is queued
+  offline instead of being lost on a browser error page. Offline the
+  record goes straight into IndexedDB with a UUID idempotency key,
+  `updated_at` (ISO) and status `pending`, with the toast "Saved
+  offline, will sync automatically". POS sales carry `product_uuid` as
+  well as `product_id`, so a product created offline can be sold
+  offline too; an offline sale also deducts stock from the local
+  IndexedDB copy. Pending records are shown at the top of the lists,
+  marked "Pending sync".
+- **CSRF / session.** Before pushing, `sync.js` fetches a fresh token
+  from `api.php?action=csrf_token` (GET, session-authenticated). A 401
+  means the session expired: syncing stops, the queue stays intact,
+  and the badge asks the user to log in again; sync resumes after
+  login. A 401 never counts as a failed attempt.
 - **Status.** The `#sync-badge` in `views/layout.php` shows `Online`,
   `Offline`, `Pending sync: N`, `Sync failed: N — retrying`,
-  `Syncing…`, `Synced`, and the conflict note above.
+  `Syncing…`, `Synced`, the conflict note above, and `Session expired
+  — please log in again`. The dashboard "Pending Sync Records" card is
+  updated from the local queue count as well.
 6. **No dummy pages.** Every `?page=` value maps to a working view; there
    are no placeholder buttons or dead links.
 

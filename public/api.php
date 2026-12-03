@@ -56,10 +56,22 @@ try {
                ->execute([$saleUuid, $invoice, (int)($input['customer_id'] ?? 0) ?: null, today(), $subtotal, $discount, $total, (string)($input['payment_method'] ?? 'Cash'), $idem]);
             $saleId = (int)$db->lastInsertId();
             foreach ($items as $it) {
-                $pid = (int)$it['product_id']; $qty = (int)$it['qty']; $price = (float)$it['price'];
-                $p = $db->prepare("SELECT name, quantity FROM products WHERE id = ?");
-                $p->execute([$pid]); $prod = $p->fetch();
-                if (!$prod) { throw new RuntimeException('Product not found: ' . $pid); }
+                $pid = (int)($it['product_id'] ?? 0); $qty = (int)$it['qty']; $price = (float)$it['price'];
+                // A product created offline has no numeric id yet on the
+                // server — resolve by uuid first, then by id (same as
+                // create_purchase).
+                $prod = null;
+                if (!empty($it['product_uuid'])) {
+                    $p = $db->prepare("SELECT id, name, quantity FROM products WHERE uuid = ?");
+                    $p->execute([(string)$it['product_uuid']]);
+                    $prod = $p->fetch();
+                }
+                if (!$prod && $pid) {
+                    $p = $db->prepare("SELECT id, name, quantity FROM products WHERE id = ?");
+                    $p->execute([$pid]); $prod = $p->fetch();
+                }
+                if (!$prod) { throw new RuntimeException('Product not found: ' . ($it['product_uuid'] ?? $pid)); }
+                $pid = (int)$prod['id'];
                 if ((int)$prod['quantity'] < $qty) { throw new RuntimeException('Not enough stock for ' . $prod['name']); }
                 $db->prepare("INSERT INTO sale_items (uuid, sale_id, product_id, product_name, qty, price) VALUES (?,?,?,?,?,?)")
                    ->execute([uuid(), $saleId, $pid, $prod['name'], $qty, $price]);
@@ -209,6 +221,12 @@ try {
             }
         }
         api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped, 'conflicts' => $conflicts]);
+    }
+    if ($action === 'csrf_token') {
+        // GET, session-authenticated: returns a fresh CSRF token so sync.js
+        // can push after a long offline stretch (the page's token may be
+        // stale if the session rotated). 401 when the session is gone.
+        api_out(['ok' => true, 'csrf' => csrf_token()]);
     }
     if ($action === 'sync_pull') {
         $since = $_GET['since'] ?? '2000-01-01 00:00:00';

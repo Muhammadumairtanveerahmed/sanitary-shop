@@ -124,7 +124,7 @@
                 if (p.quantity <= 0) { toast('Out of stock: ' + p.name, 'error'); return; }
                 var found = cart.find(function (c) { return c.product_id === p.id; });
                 if (found) { if (found.qty + 1 > p.quantity) { toast('Not enough stock.', 'error'); return; } found.qty += 1; }
-                else { cart.push({ product_id: p.id, name: p.name, price: Number(p.sale_price), qty: 1 }); }
+                else { cart.push({ product_id: p.id, product_uuid: p.uuid, name: p.name, price: Number(p.sale_price), qty: 1 }); }
                 renderCart();
               });
               results.appendChild(b);
@@ -139,7 +139,7 @@
                 var b = document.createElement('button');
                 b.type = 'button'; b.className = 'list-group-item list-group-item-action';
                 b.textContent = p.name + ' — ' + money(p.sale_price) + ' (offline, stock ' + (p.quantity || 0) + ')';
-                b.addEventListener('click', function () { cart.push({ product_id: p.id, name: p.name, price: Number(p.sale_price), qty: 1 }); renderCart(); });
+                b.addEventListener('click', function () { cart.push({ product_id: p.id, product_uuid: p.uuid, name: p.name, price: Number(p.sale_price), qty: 1 }); renderCart(); });
                 results.appendChild(b);
               });
             });
@@ -181,6 +181,18 @@
         if (window.SanitarySync) window.SanitarySync.updateBadge();
       }).catch(function (err) {
         // Offline: keep the sale in IndexedDB and queue it — never lose it.
+        // Deduct the stock locally too, so the offline stock counts stay
+        // right until the sale syncs (the server applies the same delta).
+        cart.forEach(function (it) {
+          idbAll('products').then(function (rows) {
+            var p = rows.find(function (x) {
+              return (it.product_id && x.id === it.product_id) || (it.product_uuid && x.uuid === it.product_uuid);
+            });
+            if (!p) return;
+            p.quantity = Math.max(0, (p.quantity || 0) - it.qty);
+            return idbPut('products', p);
+          }).catch(function () {});
+        });
         idbPut('sales', Object.assign({}, sale, { sync_status: 'pending' }))
           .then(function () { return queueSync('sales', sale, 'create_sale'); })
           .then(function () {
@@ -198,57 +210,131 @@
   // Any form marked data-offline-entity saves to IndexedDB + the sync queue
   // when there is no internet, instead of losing the data on a failed POST.
   // data-offline-kind: 'save' (default), 'delete' or 'purchase'.
-  // When online the form submits normally to the server.
+  // Online the form is posted with fetch (not a plain navigation): the
+  // server redirects after save and fetch follows it, so a 200 means the
+  // save landed and we navigate to the redirected URL — exactly like the
+  // old plain POST. But if the network is dead (navigator says online
+  // yet the server is unreachable — the ERR_ADDRESS_UNREACHABLE case),
+  // the fetch throws and the data is queued offline instead of being
+  // lost on a browser error page.
+  function queueOfflineForm(form, entity, kind, fd) {
+    var rec = { uuid: (fd.get('uuid') || uuid()), idempotency_key: uuid(), updated_at: new Date().toISOString(), sync_status: 'pending' };
+    function done(msg) {
+      toast(msg || 'Offline — saved locally. It will sync when internet returns.', 'success');
+      form.reset();
+      if (window.SanitarySync) window.SanitarySync.updateBadge();
+    }
+    if (kind === 'delete') {
+      rec._delete = true;
+      queueSync(entity, rec, 'delete').then(function () { done('Offline — delete queued. It will sync when internet returns.'); });
+      return;
+    }
+    if (kind === 'purchase') {
+      rec.supplier_id = fd.get('supplier_id') || null;
+      rec.invoice_no = fd.get('invoice_no') || '';
+      rec.purchase_date = fd.get('purchase_date') || new Date().toISOString().slice(0, 10);
+      rec.items = [];
+      fd.forEach(function (v, k) {
+        var m = k.match(/^items\[(\d+)\]\[(\w+)\]$/);
+        if (!m) return;
+        var i = parseInt(m[1], 10);
+        rec.items[i] = rec.items[i] || {};
+        rec.items[i][m[2]] = v;
+      });
+      rec.items = rec.items.filter(function (x) { return !!x; });
+      if (!rec.items.length) { toast('Add at least one product.', 'error'); return; }
+      idbPut('purchases', rec)
+        .then(function () { return queueSync('purchases', rec, 'create_purchase'); })
+        .then(function () { done(); });
+      return;
+    }
+    fd.forEach(function (v, k) {
+      if (k === 'csrf' || k === 'act' || k === 'id' || k === 'uuid') return;
+      rec[k] = v;
+    });
+    idbPut(entity, rec)
+      .then(function () { return queueSync(entity, rec, 'upsert'); })
+      .then(function () { done(); });
+  }
   function initOfflineForms() {
     document.querySelectorAll('form[data-offline-entity]').forEach(function (form) {
       form.addEventListener('submit', function (ev) {
         if (ev.defaultPrevented) return; // e.g. user cancelled a delete confirm
-        if (navigator.onLine) return; // online: normal server POST
         ev.preventDefault();
         var entity = form.getAttribute('data-offline-entity');
         var kind = form.getAttribute('data-offline-kind') || 'save';
         var fd = new FormData(form);
-        var rec = { uuid: (fd.get('uuid') || uuid()), idempotency_key: uuid(), updated_at: new Date().toISOString(), sync_status: 'pending' };
-        function done(msg) {
-          toast(msg || 'Offline — saved locally. It will sync when internet returns.', 'success');
-          form.reset();
-          if (window.SanitarySync) window.SanitarySync.updateBadge();
-        }
-        if (kind === 'delete') {
-          rec._delete = true;
-          queueSync(entity, rec, 'delete').then(function () { done('Offline — delete queued. It will sync when internet returns.'); });
+        if (navigator.onLine) {
+          fetch(form.action || window.location.href, { method: 'POST', body: fd, credentials: 'same-origin' })
+            .then(function (res) {
+              if (res.ok) { window.location.href = res.url; return; } // follow the server's redirect
+              if (res.status === 401 || res.status === 419) { toast('Session expired — please log in again.', 'error'); return; }
+              queueOfflineForm(form, entity, kind, fd);
+            })
+            .catch(function () { queueOfflineForm(form, entity, kind, fd); });
           return;
         }
-        if (kind === 'purchase') {
-          rec.supplier_id = fd.get('supplier_id') || null;
-          rec.invoice_no = fd.get('invoice_no') || '';
-          rec.purchase_date = fd.get('purchase_date') || new Date().toISOString().slice(0, 10);
-          rec.items = [];
-          fd.forEach(function (v, k) {
-            var m = k.match(/^items\[(\d+)\]\[(\w+)\]$/);
-            if (!m) return;
-            var i = parseInt(m[1], 10);
-            rec.items[i] = rec.items[i] || {};
-            rec.items[i][m[2]] = v;
-          });
-          rec.items = rec.items.filter(function (x) { return !!x; });
-          if (!rec.items.length) { toast('Add at least one product.', 'error'); return; }
-          idbPut('purchases', rec)
-            .then(function () { return queueSync('purchases', rec, 'create_purchase'); })
-            .then(function () { done(); });
-          return;
-        }
-        fd.forEach(function (v, k) {
-          if (k === 'csrf' || k === 'act' || k === 'id' || k === 'uuid') return;
-          rec[k] = v;
-        });
-        idbPut(entity, rec)
-          .then(function () { return queueSync(entity, rec, 'upsert'); })
-          .then(function () { done(); });
+        queueOfflineForm(form, entity, kind, fd);
       });
     });
   }
   document.addEventListener('DOMContentLoaded', initOfflineForms);
+
+  // ---------- Pending records in the lists ----------
+  // A page served offline is a snapshot from the last online visit, so
+  // records saved offline would be invisible in the list. Inject the
+  // pending local records at the top of the table, marked "Pending sync".
+  // (Deletes queued offline cannot be hidden the same way — the cached
+  // rows carry no uuid in the DOM — but the delete itself still syncs.)
+  var PENDING_LISTS = {
+    products: { store: 'products', cells: function (r, look) {
+      return [r.name || '', r.sku || '', (look.categories || {})[r.category_id] || '', 'Rs ' + money(r.purchase_price || 0), 'Rs ' + money(r.sale_price || 0), String(r.quantity || 0), r.unit || 'Piece'];
+    }, lookups: ['categories'] },
+    categories: { store: 'categories', cells: function (r) { return [r.name || '', '—']; } },
+    customers: { store: 'customers', cells: function (r) { return [r.name || '', r.phone || '', r.address || '', 'Rs 0', 'Rs 0']; } },
+    suppliers: { store: 'suppliers', cells: function (r) { return [r.name || '', r.phone || '', r.address || '', 'Rs 0', 'Rs 0']; } },
+    expenses: { store: 'expenses', cells: function (r) { return [(r.expense_date || '').slice(0, 10), r.category || '', 'Rs ' + money(r.amount || 0), r.note || '']; } },
+    purchases: { store: 'purchases', cells: function (r, look) {
+      return [r.invoice_no || '', (r.purchase_date || '').slice(0, 10), (look.suppliers || {})[r.supplier_id] || '—', 'Rs ' + money(r.total || 0)];
+    }, lookups: ['suppliers'] }
+  };
+  function renderPendingRows() {
+    var m = window.location.search.match(/[?&]page=([^&]+)/);
+    var cfg = PENDING_LISTS[m ? m[1] : 'dashboard'];
+    if (!cfg) return;
+    var tbody = document.querySelector('table.table-striped tbody'); // the main list (not the small form/history tables)
+    if (!tbody) return;
+    idbAll(cfg.store).then(function (rows) {
+      var pending = rows.filter(function (r) { return r.sync_status === 'pending'; });
+      if (!pending.length) return;
+      var lookJobs = (cfg.lookups || []).map(function (store) {
+        return idbAll(store).then(function (ls) {
+          var map = {};
+          ls.forEach(function (x) { map[x.id] = x.name; });
+          var out = {}; out[store] = map; return out;
+        });
+      });
+      return Promise.all(lookJobs).then(function (parts) {
+        var look = {};
+        parts.forEach(function (p) { Object.assign(look, p); });
+        // Drop the "No ... found." placeholder row, if that is all there is.
+        var ph = tbody.querySelector('tr td.text-muted[colspan]');
+        if (ph && ph.closest('tr')) { ph.closest('tr').remove(); }
+        pending.forEach(function (r) {
+          var tr = document.createElement('tr');
+          tr.className = 'table-warning';
+          cfg.cells(r, look).forEach(function (txt) {
+            var td = document.createElement('td'); td.textContent = txt; tr.appendChild(td);
+          });
+          var badgeTd = document.createElement('td');
+          badgeTd.innerHTML = '<span class="badge bg-warning text-dark">Pending sync</span>';
+          tr.appendChild(badgeTd);
+          tbody.insertBefore(tr, tbody.firstChild);
+        });
+      });
+    }).catch(function () {});
+  }
+  document.addEventListener('DOMContentLoaded', renderPendingRows);
 
   // ---------- Offline page prefetch ----------
   // Once per tab session, while online, fetch every app page in the

@@ -17,6 +17,25 @@
     badge.className = 'badge bg-' + cls;
   }
   function csrf() { return document.body.dataset.csrf || ''; }
+  // Session expiry: the queue must survive a logged-out session. When a
+  // push (or the token refresh) answers 401, syncing stops, the queue is
+  // kept intact, and the user is asked to log in again; sync resumes
+  // after login (a fresh page load resets this flag).
+  var sessionExpired = false;
+  function refreshCsrf() {
+    // Fetch a fresh token before pushing: the page may have sat open for
+    // hours and the session (2h idle timeout) may have expired.
+    return fetch('api.php?action=csrf_token', { credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.status === 401) { sessionExpired = true; return false; }
+        return r.json();
+      })
+      .then(function (d) {
+        if (d && d.ok && d.csrf) { document.body.dataset.csrf = d.csrf; return true; }
+        return false;
+      })
+      .catch(function () { return false; }); // network error — keep the stored token
+  }
   // Retry with exponential backoff: a failed item waits longer after each
   // attempt (30s, 1m, 2m, 4m, capped at 5m) before it is due again.
   // last_attempt_at (ms since epoch) is stored on the item at each attempt.
@@ -71,7 +90,12 @@
       body = JSON.stringify({ entity: item.entity, records: [item.record] });
     }
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() }, body: body })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        // 401 = session gone: do NOT count this as a failed attempt — the
+        // record is fine, the user just has to log in again.
+        if (r.status === 401) { var e = new Error('Session expired'); e.sessionExpired = true; throw e; }
+        return r.json();
+      })
       .then(function (d) {
         if (!d.ok) throw new Error(d.error || 'Sync failed');
         // A conflict means the server kept its newer version; the item is
@@ -80,6 +104,10 @@
         return markQueued(item, 'synced');
       })
       .catch(function (err) {
+        if (err && err.sessionExpired) {
+          sessionExpired = true;
+          return markQueued(item, 'pending').then(function () { throw err; });
+        }
         item.attempts = (item.attempts || 0) + 1;
         item.last_attempt_at = Date.now();
         item.last_error = String(err && err.message || err);
@@ -89,37 +117,52 @@
   var syncing = false;
   var lastEmptySync = 0;
   function syncNow() {
-    if (syncing || !navigator.onLine) { updateBadge(); return Promise.resolve(); }
+    if (syncing || !navigator.onLine || sessionExpired) { updateBadge(); return Promise.resolve(); }
     syncing = true;
     recentConflicts = 0;
     setBadge('Syncing…', 'warning');
     return getQueue().then(function (queue) {
       var due = queue.filter(isDue);
       if (!due.length) return pull();
-      // A failed item whose backoff has elapsed goes back to pending.
-      var revive = Promise.resolve();
-      due.forEach(function (item) {
-        if (item.status === 'failed') { revive = revive.then(function () { return markQueued(item, 'pending'); }); }
-      });
-      return revive.then(function () {
-        var chain = Promise.resolve();
-        due.forEach(function (item) { chain = chain.then(function () { return pushOne(item); }).catch(function () {}); });
-        return chain.then(pull);
+      // Fresh CSRF token first: the page may have been open for hours.
+      // If the session is gone, stop here — the queue stays intact.
+      return refreshCsrf().then(function () {
+        if (sessionExpired) return;
+        // A failed item whose backoff has elapsed goes back to pending.
+        var revive = Promise.resolve();
+        due.forEach(function (item) {
+          if (item.status === 'failed') { revive = revive.then(function () { return markQueued(item, 'pending'); }); }
+        });
+        return revive.then(function () {
+          var chain = Promise.resolve();
+          due.forEach(function (item) {
+            chain = chain.then(function () {
+              if (sessionExpired) return; // stop pushing once the session is gone
+              return pushOne(item);
+            }).catch(function () {});
+          });
+          return chain.then(function () { if (!sessionExpired) return pull(); });
+        });
       });
     }).then(function () {
       lastEmptySync = Date.now();
-      setBadge('Synced', 'success');
+      if (sessionExpired) { setBadge('Session expired — please log in again', 'danger'); }
+      else { setBadge('Synced', 'success'); }
     }).catch(function () {
       lastEmptySync = Date.now();
-      setBadge('Sync failed — will retry', 'danger');
+      if (sessionExpired) { setBadge('Session expired — please log in again', 'danger'); }
+      else { setBadge('Sync failed — will retry', 'danger'); }
     }).finally(function () { syncing = false; updateBadge(); });
   }
   var lastPull = localStorage.getItem('sanitary_last_pull') || '2000-01-01 00:00:00';
   function pull() {
     return fetch('api.php?action=sync_pull&since=' + encodeURIComponent(lastPull))
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r.status === 401) { sessionExpired = true; return null; }
+        return r.json();
+      })
       .then(function (d) {
-        if (!d.ok) return;
+        if (!d || !d.ok) return;
         var changes = d.changes || {};
         var jobs = [];
         Object.keys(changes).forEach(function (store) {
@@ -141,10 +184,15 @@
   }
   function updateBadge() {
     if (!navigator.onLine) { setBadge('Offline', 'secondary'); return; }
+    if (sessionExpired) { setBadge('Session expired — please log in again', 'danger'); return; }
     getQueue().then(function (q) {
       var pending = q.filter(function (i) { return i.status === 'pending'; }).length;
       var failed = q.filter(function (i) { return i.status === 'failed'; }).length;
       var due = q.filter(isDue).length;
+      // Dashboard "Pending Sync Records" card: show the local queue count
+      // too, so offline-saved records are visible even before they sync.
+      var dash = document.getElementById('dash-pending-sync');
+      if (dash) { dash.textContent = String(pending + failed); }
       if (failed > 0) { setBadge('Sync failed: ' + failed + ' — retrying', 'danger'); }
       else if (pending > 0) { setBadge('Pending sync: ' + pending, 'warning'); }
       else if (recentConflicts > 0) { setBadge('Synced — ' + recentConflicts + ' conflict' + (recentConflicts > 1 ? 's' : '') + ': server version kept', 'warning'); }
@@ -158,7 +206,7 @@
       }
     }).catch(function () { setBadge('Online', 'success'); });
   }
-  window.addEventListener('online', function () { setBadge('Back online — syncing…', 'warning'); syncNow(); });
+  window.addEventListener('online', function () { sessionExpired = false; setBadge('Back online — syncing…', 'warning'); syncNow(); });
   window.addEventListener('offline', function () { setBadge('Offline', 'secondary'); });
   document.addEventListener('DOMContentLoaded', updateBadge);
   setInterval(updateBadge, 30000);

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>You are offline — Sanitary Shop</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f4f6f9; color: #212529; margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  .card { background: #fff; border: 1px solid #dee2e6; border-radius: 12px; padding: 32px; max-width: 440px; margin: 16px; text-align: center; box-shadow: 0 4px 24px rgba(0,0,0,.08); }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { color: #6c757d; line-height: 1.5; }
+  button { background: #0d6efd; color: #fff; border: 0; border-radius: 6px; padding: 10px 22px; font-size: 16px; cursor: pointer; }
+  button:hover { background: #0b5ed7; }
+  .logo { font-size: 40px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">&#128230;</div>
+  <h1>You are offline</h1>
+  <p>Sanitary Shop is not reachable right now. Anything you save is stored
+  on this device and will <b>sync automatically</b> when the internet
+  returns — nothing is lost.</p>
+  <p>Pages you already opened while online are available offline.</p>
+  <button onclick="window.location.reload()">Try again</button>
+  <p><a href="index.php?page=dashboard">Go to Dashboard</a></p>
+</div>
+</body>
+</html>

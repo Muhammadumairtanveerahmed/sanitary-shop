@@ -14,4 +14,12 @@
 </div></div></div>
 <script src="assets/bootstrap.bundle.min.js"></script>
 <script src="assets/theme.js"></script>
+<script>
+  // Service Worker at the site ROOT (scope '/') — see login.php note.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      .then(function (reg) { console.log('[SW] registered, scope:', reg.scope); })
+      .catch(function (err) { console.log('[SW] registration failed:', err); });
+  }
+</script>
 </body></html>
