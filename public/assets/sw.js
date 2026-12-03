@@ -1,14 +1,23 @@
 // Service Worker — caches the app shell and assets so the shop works offline.
 // API calls and POSTs are never cached; they go to the network or fail fast
 // so the IndexedDB queue in sync.js can hold them.
-var CACHE = 'sanitary-shop-v1';
+// NOTE: each file is cached on its own, so one failed fetch (e.g. a page
+// that redirects when logged out) never blocks the rest of the shell.
+var CACHE = 'sanitary-shop-v2';
 var SHELL = [
-  './', 'index.php?page=dashboard', 'index.php?page=pos',
+  './', 'index.php?page=login', 'index.php?page=dashboard', 'index.php?page=pos',
   'assets/bootstrap.min.css', 'assets/bootstrap.bundle.min.js',
-  'assets/style.css', 'assets/app.js', 'assets/sync.js', 'assets/manifest.json'
+  'assets/style.css', 'assets/app.js', 'assets/sync.js', 'assets/theme.js',
+  'assets/manifest.json'
 ];
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).catch(function () {}));
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return Promise.all(SHELL.map(function (u) {
+      return fetch(u).then(function (res) {
+        if (res.ok) { return c.put(u, res); }
+      }).catch(function () {});
+    }));
+  }));
   self.skipWaiting();
 });
 self.addEventListener('activate', function (e) {

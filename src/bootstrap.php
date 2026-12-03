@@ -1,6 +1,6 @@
 <?php
 // Bootstrap: sessions, security headers, config, DB, helpers, auth.
-$config = require __DIR__ . '/config.php';
+$config = require __DIR__ . '/../config/app.php';
 ini_set('session.cookie_httponly', '1');
 ini_set('session.use_strict_mode', '1');
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') { ini_set('session.cookie_secure', '1'); }
@@ -24,5 +24,5 @@ try {
     $dbDriver = db_driver($db);
 } catch (Throwable $e) {
     http_response_code(500);
-    die('Database connection failed. Check MySQL settings in data/config.local.php or use the SQLite fallback. Error: ' . htmlspecialchars($e->getMessage()));
+    die('Database connection failed. Check MySQL settings in storage/config.local.php or use the SQLite fallback. Error: ' . htmlspecialchars($e->getMessage()));
 }

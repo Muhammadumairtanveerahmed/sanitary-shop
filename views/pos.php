@@ -21,7 +21,7 @@ $lastSale = $db->query("SELECT invoice_no, total FROM sales ORDER BY id DESC LIM
         </select></div>
         <div class="col-5"><label class="form-label">Payment</label><select id="pos-pay" class="form-select"><option>Cash</option><option>Bank Transfer</option><option>JazzCash</option><option>Easypaisa</option><option>Credit</option></select></div>
       </div>
-      <table class="table table-sm"><thead><tr><th>Item</th><th>Price</th><th>Qty</th><th>Amount</th><th></th></tr></thead><tbody id="pos-cart"></tbody></table>
+      <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Price</th><th>Qty</th><th>Amount</th><th></th></tr></thead><tbody id="pos-cart"></tbody></table></div>
       <div class="d-flex justify-content-between"><span>Subtotal</span><b id="pos-sub">Rs 0</b></div>
       <div class="d-flex justify-content-between align-items-center mt-1"><span>Discount (Rs)</span><input id="pos-disc" type="number" min="0" value="0" class="form-control form-control-sm" style="width:120px"></div>
       <div class="d-flex justify-content-between mt-1 fs-5"><span>Grand Total</span><b id="pos-total">Rs 0</b></div>

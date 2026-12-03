@@ -50,8 +50,11 @@
     });
   }
   // Queue a record for sync. Never delete a pending record before server confirmation.
+  // The idempotency key is stamped onto the record too, so the server can
+  // recognise a retry of the same record.
   function queueSync(entity, record, action) {
     var item = { uuid: uuid(), entity: entity, action: action || 'upsert', record: record, idempotency_key: uuid(), status: 'pending', attempts: 0, created_at: new Date().toISOString() };
+    if (!record.idempotency_key) { record.idempotency_key = item.idempotency_key; }
     return idbPut('sync_queue', item).then(function () { return item; });
   }
   function toast(msg, type) {
@@ -187,4 +190,60 @@
     renderCart();
   }
   document.addEventListener('DOMContentLoaded', initPOS);
+
+  // ---------- Offline forms ----------
+  // Any form marked data-offline-entity saves to IndexedDB + the sync queue
+  // when there is no internet, instead of losing the data on a failed POST.
+  // data-offline-kind: 'save' (default), 'delete' or 'purchase'.
+  // When online the form submits normally to the server.
+  function initOfflineForms() {
+    document.querySelectorAll('form[data-offline-entity]').forEach(function (form) {
+      form.addEventListener('submit', function (ev) {
+        if (ev.defaultPrevented) return; // e.g. user cancelled a delete confirm
+        if (navigator.onLine) return; // online: normal server POST
+        ev.preventDefault();
+        var entity = form.getAttribute('data-offline-entity');
+        var kind = form.getAttribute('data-offline-kind') || 'save';
+        var fd = new FormData(form);
+        var rec = { uuid: (fd.get('uuid') || uuid()), idempotency_key: uuid(), sync_status: 'pending' };
+        function done(msg) {
+          toast(msg || 'Offline — saved locally. It will sync when internet returns.', 'success');
+          form.reset();
+          if (window.SanitarySync) window.SanitarySync.updateBadge();
+        }
+        if (kind === 'delete') {
+          rec._delete = true;
+          queueSync(entity, rec, 'delete').then(function () { done('Offline — delete queued. It will sync when internet returns.'); });
+          return;
+        }
+        if (kind === 'purchase') {
+          rec.supplier_id = fd.get('supplier_id') || null;
+          rec.invoice_no = fd.get('invoice_no') || '';
+          rec.purchase_date = fd.get('purchase_date') || new Date().toISOString().slice(0, 10);
+          rec.items = [];
+          fd.forEach(function (v, k) {
+            var m = k.match(/^items\[(\d+)\]\[(\w+)\]$/);
+            if (!m) return;
+            var i = parseInt(m[1], 10);
+            rec.items[i] = rec.items[i] || {};
+            rec.items[i][m[2]] = v;
+          });
+          rec.items = rec.items.filter(function (x) { return !!x; });
+          if (!rec.items.length) { toast('Add at least one product.', 'error'); return; }
+          idbPut('purchases', rec)
+            .then(function () { return queueSync('purchases', rec, 'create_purchase'); })
+            .then(function () { done(); });
+          return;
+        }
+        fd.forEach(function (v, k) {
+          if (k === 'csrf' || k === 'act' || k === 'id' || k === 'uuid') return;
+          rec[k] = v;
+        });
+        idbPut(entity, rec)
+          .then(function () { return queueSync(entity, rec, 'upsert'); })
+          .then(function () { done(); });
+      });
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initOfflineForms);
 })();

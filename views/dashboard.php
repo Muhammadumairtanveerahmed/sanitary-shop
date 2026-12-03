@@ -32,13 +32,13 @@ $cards = [
 </div>
 <div class="row g-3 mt-1">
   <div class="col-md-6"><div class="card"><div class="card-header">Low Stock Products</div>
-    <table class="table table-sm mb-0"><thead><tr><th>Product</th><th>Qty</th><th>Min</th></tr></thead><tbody>
+    <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Product</th><th>Qty</th><th>Min</th></tr></thead><tbody>
     <?php foreach ($lowRows as $r): ?><tr><td><?= e($r['name']) ?></td><td><?= e($r['quantity']) ?></td><td><?= e($r['min_stock']) ?></td></tr><?php endforeach; ?>
     <?php if (!$lowRows): ?><tr><td colspan="3" class="text-muted">No low stock items.</td></tr><?php endif; ?>
-    </tbody></table></div></div>
+    </tbody></table></div></div></div>
   <div class="col-md-6"><div class="card"><div class="card-header">Recent Sales</div>
-    <table class="table table-sm mb-0"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th></tr></thead><tbody>
+    <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th></tr></thead><tbody>
     <?php foreach ($recent as $r): ?><tr><td><?= e($r['invoice_no']) ?></td><td><?= e($r['sale_date']) ?></td><td>Rs <?= money($r['total']) ?></td></tr><?php endforeach; ?>
     <?php if (!$recent): ?><tr><td colspan="3" class="text-muted">No sales yet. Open POS to record one.</td></tr><?php endif; ?>
-    </tbody></table></div></div>
+    </tbody></table></div></div></div>
 </div>

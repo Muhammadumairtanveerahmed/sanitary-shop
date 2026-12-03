@@ -2,8 +2,8 @@
 // Sanitary Shop Management System — configuration.
 // MySQL is the default (cloud sync). SQLite is the local fallback
 // when MySQL is not available, so the app works fully offline.
-// Override with environment variables or data/config.local.php (git-ignored).
-$local = __DIR__ . '/../data/config.local.php';
+// Override with environment variables or storage/config.local.php (git-ignored).
+$local = __DIR__ . '/../storage/config.local.php';
 if (file_exists($local)) {
     $localCfg = require $local;
     if (is_array($localCfg)) {
@@ -21,7 +21,7 @@ return [
         'pass' => getenv('SANITARY_DB_PASS') ?: '',
         'charset' => 'utf8mb4',
     ],
-    'sqlite_path' => __DIR__ . '/../data/sanitary_shop.sqlite',
+    'sqlite_path' => __DIR__ . '/../storage/sanitary_shop.sqlite',
     // Initial admin password. Change it on first login (forced).
     'admin_password' => getenv('SANITARY_ADMIN_PASSWORD') ?: 'admin12345',
     'admin_username' => 'admin',

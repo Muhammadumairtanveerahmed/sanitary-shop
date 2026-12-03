@@ -17,7 +17,7 @@ Offline-first, web-based shop management for a sanitary shop. Core PHP 8 (no fra
 - **Security** — login, `password_hash`, secure sessions, CSRF on every POST, prepared statements, input validation, escaped output
 
 ## Run it (local, offline)
-   
+
 Aasan tareeqa (Roman Urdu):
 1. Python ya XAMPP ki zaroorat nahi — sirf PHP chahiye.
 2. Is folder mein terminal kholo aur chalao:
@@ -28,7 +28,7 @@ Aasan tareeqa (Roman Urdu):
 3. Browser mein kholo: `http://127.0.0.1:8000/`
 4. Login: username `admin`, password `admin12345` — pehli dafa password change karna lazmi hai.
 
-Without MySQL the app uses the SQLite file `data/sanitary_shop.sqlite` automatically, so it works fully offline on one computer.
+Without MySQL the app uses the SQLite file `storage/sanitary_shop.sqlite` automatically, so it works fully offline on one computer.
 
 ## Use MySQL (cloud sync)
 
@@ -36,7 +36,7 @@ Without MySQL the app uses the SQLite file `data/sanitary_shop.sqlite` automatic
    ```
    mysql -u root -p < database/schema.sql
    ```
-2. `data/config.local.php` banao (ye file Git mein nahi jati):
+2. `storage/config.local.php` banao (ye file Git mein nahi jati):
    ```php
    <?php
    return [
@@ -55,16 +55,18 @@ Without MySQL the app uses the SQLite file `data/sanitary_shop.sqlite` automatic
 ```
 public/index.php        front controller, ?page= routing, login required
 public/api.php          REST API: list, search, create_sale, sync_push, sync_pull
-public/assets/          bootstrap.min.css/js (vendored), style.css, app.js, sync.js, sw.js, manifest.json
+public/assets/          bootstrap.min.css/js (vendored), style.css, app.js, sync.js, theme.js (light/dark mode), sw.js, manifest.json
+config/app.php          settings: MySQL default + SQLite fallback, admin login
 src/bootstrap.php       sessions, security headers, DB init
-src/config.php          MySQL default + SQLite fallback
 src/Core/db.php         PDO, schema creation, seed data, stock movements, sync logs
 src/Core/auth.php       login, password change, session
 src/Core/helpers.php    escaping, CSRF, UUID, invoice numbers
 views/                  layout + dashboard, products, categories, pos, purchases,
                         customers, suppliers, expenses, reports, settings, login
 database/schema.sql     full MySQL schema (13 tables)
-data/                   SQLite fallback file + config.local.php (git-ignored)
+storage/                writable runtime data: SQLite fallback file + config.local.php (git-ignored)
+deploy/                 Ubuntu/Linode deploy script + guide
+docs/                   architecture notes
 ```
 
 ## Test it
@@ -81,4 +83,6 @@ data/                   SQLite fallback file + config.local.php (git-ignored)
 
 - Sync endpoints are built for this app's own server (`api.php`); there is no hosted cloud to sync to — MySQL is the cloud database when you point the app at one.
 - The Service Worker caches the app shell; API calls are network-only so offline sales are held in IndexedDB, not lost.
+- Light / dark mode: the toggle button (top right, on every page and the login page) switches Bootstrap's `data-bs-theme`. The choice is saved in the browser (localStorage); a first-time visitor gets their system preference. The theme is applied by a tiny script in `<head>` so the page never flashes the wrong colours.
+- Offline forms: when there is no internet, saving a product, category, customer, supplier, expense or purchase (and deletes) does not fail — the record is saved in IndexedDB and queued, then pushed to the server automatically when the internet returns (idempotency keys stop duplicates). Sales were already queued this way; the other forms use the same queue now.
 - Default admin password is `admin12345` and must be changed on first login. Change it in production.

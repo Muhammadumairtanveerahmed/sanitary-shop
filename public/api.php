@@ -72,11 +72,62 @@ try {
         log_sync($db, 'sales', $saleUuid, 'push', 'synced', $idem);
         api_out(['ok' => true, 'sale_id' => $saleId, 'invoice_no' => $invoice, 'total' => $total]);
     }
+    if ($action === 'create_purchase') {
+        // Offline-queued purchase: Body: {uuid, idempotency_key, supplier_id,
+        // invoice_no, purchase_date, items:[{product_id, product_uuid, qty, price}]}
+        // Idempotent by key; stock is increased as a delta inside a transaction.
+        $items = $input['items'] ?? [];
+        if (!is_array($items) || !$items) { api_err('Purchase is empty'); }
+        $idem = (string)($input['idempotency_key'] ?? uuid());
+        $existing = $db->prepare("SELECT id, invoice_no, total FROM purchases WHERE idempotency_key = ?");
+        $existing->execute([$idem]);
+        if ($row = $existing->fetch()) { api_out(['ok' => true, 'duplicate' => true, 'purchase_id' => $row['id'], 'invoice_no' => $row['invoice_no'], 'total' => $row['total']]); }
+        $supplierId = (int)($input['supplier_id'] ?? 0) ?: null;
+        if ($supplierId) {
+            $s = $db->prepare("SELECT id FROM suppliers WHERE id = ?");
+            $s->execute([$supplierId]);
+            if (!$s->fetch()) { $supplierId = null; } // supplier was created offline and not synced yet
+        }
+        $inv = (string)($input['invoice_no'] ?? '');
+        if ($inv === '') { $inv = 'PUR-' . date('Ymd-His'); }
+        $total = 0;
+        foreach ($items as $it) { $total += (float)$it['price'] * (int)$it['qty']; }
+        $db->beginTransaction();
+        try {
+            $purUuid = (string)($input['uuid'] ?? uuid());
+            $db->prepare("INSERT INTO purchases (uuid, invoice_no, supplier_id, purchase_date, total, sync_status, idempotency_key) VALUES (?,?,?,?,?, 'synced', ?)")
+               ->execute([$purUuid, $inv, $supplierId, (string)($input['purchase_date'] ?? today()), $total, $idem]);
+            $pid = (int)$db->lastInsertId();
+            foreach ($items as $it) {
+                $qty = (int)$it['qty']; $price = (float)$it['price'];
+                $prod = null;
+                if (!empty($it['product_uuid'])) {
+                    $p = $db->prepare("SELECT id, name FROM products WHERE uuid = ?");
+                    $p->execute([(string)$it['product_uuid']]);
+                    $prod = $p->fetch();
+                }
+                if (!$prod && !empty($it['product_id'])) {
+                    $p = $db->prepare("SELECT id, name FROM products WHERE id = ?");
+                    $p->execute([(int)$it['product_id']]);
+                    $prod = $p->fetch();
+                }
+                if (!$prod) { throw new RuntimeException('Product not found for a purchase item.'); }
+                $db->prepare("INSERT INTO purchase_items (uuid, purchase_id, product_id, product_name, qty, price) VALUES (?,?,?,?,?,?)")
+                   ->execute([uuid(), $pid, (int)$prod['id'], $prod['name'], $qty, $price]);
+                $db->prepare("UPDATE products SET quantity = quantity + ?, updated_at = ? WHERE id = ?")->execute([$qty, now_ts(), (int)$prod['id']]);
+                record_stock_movement($db, (int)$prod['id'], $qty, 'purchase', 'purchase', $pid);
+            }
+            $db->commit();
+        } catch (Throwable $e) { $db->rollBack(); throw $e; }
+        log_sync($db, 'purchases', $purUuid, 'push', 'synced', $idem);
+        api_out(['ok' => true, 'purchase_id' => $pid, 'invoice_no' => $inv, 'total' => $total]);
+    }
     if ($action === 'sync_push') {
         // Body: {entity, records:[{uuid, ..., idempotency_key}]} — idempotent per key.
+        // Records may carry _delete:true to delete by uuid (queued offline deletes).
         $entity = (string)($input['entity'] ?? '');
         $records = $input['records'] ?? [];
-        $allowed = ['products','customers','suppliers','expenses'];
+        $allowed = ['products','categories','customers','suppliers','expenses'];
         if (!in_array($entity, $allowed, true) || !is_array($records)) { api_err('Bad sync payload'); }
         $applied = 0; $skipped = 0;
         foreach ($records as $r) {
@@ -85,18 +136,40 @@ try {
             $chk->execute([$idem]);
             if ($chk->fetch()) { $skipped++; continue; }
             try {
+                if (!empty($r['_delete'])) {
+                    $db->prepare("DELETE FROM $entity WHERE uuid=?")->execute([(string)($r['uuid'] ?? '')]);
+                    log_sync($db, $entity, (string)($r['uuid'] ?? ''), 'delete', 'synced', $idem);
+                    $applied++;
+                    continue;
+                }
                 // Portable upsert by uuid (works on MySQL and SQLite): never
                 // overwrite stock blindly — stock is only changed by sale/purchase deltas.
                 $exists = $db->prepare("SELECT id FROM $entity WHERE uuid = ?");
                 $exists->execute([(string)($r['uuid'] ?? '')]);
                 $row = $exists->fetch();
                 if ($entity === 'products') {
+                    // An offline product may point at a category that was itself
+                    // created offline and not synced yet — keep the product, drop the link.
+                    $catId = (int)($r['category_id'] ?? 0) ?: null;
+                    if ($catId) {
+                        $c = $db->prepare("SELECT id FROM categories WHERE id = ?");
+                        $c->execute([$catId]);
+                        if (!$c->fetch()) { $catId = null; }
+                    }
                     if ($row) {
                         $db->prepare("UPDATE products SET name=?, sku=?, category_id=?, purchase_price=?, sale_price=?, unit=?, min_stock=?, updated_at=? WHERE uuid=?")
-                           ->execute([$r['name'], $r['sku'] ?? null, $r['category_id'] ?? null, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5, now_ts(), $r['uuid']]);
+                           ->execute([$r['name'], $r['sku'] ?? null, $catId, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5, now_ts(), $r['uuid']]);
                     } else {
                         $db->prepare("INSERT INTO products (uuid, name, sku, category_id, purchase_price, sale_price, quantity, unit, min_stock, sync_status) VALUES (?,?,?,?,?,?,?,?,?, 'synced')")
-                           ->execute([$r['uuid'], $r['name'], $r['sku'] ?? null, $r['category_id'] ?? null, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['quantity'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5]);
+                           ->execute([$r['uuid'], $r['name'], $r['sku'] ?? null, $catId, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['quantity'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5]);
+                    }
+                } elseif ($entity === 'categories') {
+                    if ($row) {
+                        $db->prepare("UPDATE categories SET name=?, updated_at=? WHERE uuid=?")
+                           ->execute([$r['name'], now_ts(), $r['uuid']]);
+                    } else {
+                        $db->prepare("INSERT INTO categories (uuid, name) VALUES (?,?)")
+                           ->execute([$r['uuid'], $r['name']]);
                     }
                 } elseif ($entity === 'customers' || $entity === 'suppliers') {
                     if ($row) {

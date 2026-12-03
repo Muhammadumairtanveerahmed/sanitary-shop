@@ -27,7 +27,7 @@ $pending = (int)$db->query("SELECT COUNT(*) FROM sync_logs WHERE status='pending
 <div class="row g-3">
 <div class="col-md-6"><div class="card"><div class="card-header">Shop</div><div class="card-body">
 <p><b><?= e($config['app_name']) ?></b> — Sanitary Shop Management System</p>
-<p class="mb-1">Database driver: <b><?= e($dbDriver) ?></b> (MySQL is the cloud database; SQLite file in <code>data/</code> is the offline fallback.)</p>
+<p class="mb-1">Database driver: <b><?= e($dbDriver) ?></b> (MySQL is the cloud database; SQLite file in <code>storage/</code> is the offline fallback.)</p>
 <p class="mb-1">Currency: <?= e($config['currency']) ?></p>
 <p class="mb-0">Pending sync log entries: <b><?= e($pending) ?></b></p>
 <p class="text-muted small mt-2">To use MySQL, create <code>data/config.local.php</code> returning your MySQL settings (see README.md), then import <code>database/schema.sql</code>.</p>
@@ -44,9 +44,9 @@ $pending = (int)$db->query("SELECT COUNT(*) FROM sync_logs WHERE status='pending
 <div class="col-md-2"><select name="role" class="form-select"><option>staff</option><option>admin</option></select></div>
 <div class="col-md-2"><button class="btn btn-success w-100">Add</button></div></form>
 <?php else: ?><p class="text-muted">Only admins can add users.</p><?php endif; ?>
-<table class="table table-sm"><thead><tr><th>Username</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
+<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Username</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
 <?php foreach ($users as $u): ?><tr><td><?= e($u['username']) ?></td><td><?= e($u['role']) ?></td><td><?= $u['is_active'] ? 'Yes' : 'No' ?></td>
 <td><?php if (is_admin() && (int)$u['id'] !== (int)$user['id']): ?><form method="post" class="d-inline"><?= csrf_field() ?><input type="hidden" name="act" value="toggle_user"><input type="hidden" name="id" value="<?= e($u['id']) ?>"><button class="btn btn-sm btn-outline-secondary"><?= $u['is_active'] ? 'Disable' : 'Enable' ?></button></form><?php endif; ?></td></tr>
-<?php endforeach; ?></tbody></table>
+<?php endforeach; ?></tbody></table></div>
 </div></div></div>
 </div>

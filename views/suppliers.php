@@ -37,29 +37,29 @@ if (!empty($_GET['view'])) {
 }
 ?>
 <div class="card mb-3"><div class="card-header"><?= $edit ? 'Edit Supplier' : 'Add Supplier' ?></div><div class="card-body">
-<form method="post" class="row g-2"><?= csrf_field() ?><input type="hidden" name="act" value="save"><input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>">
+<form method="post" class="row g-2" data-offline-entity="suppliers" data-offline-kind="save"><?= csrf_field() ?><input type="hidden" name="act" value="save"><input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>"><input type="hidden" name="uuid" value="<?= e($edit['uuid'] ?? '') ?>">
 <div class="col-md-3"><input name="name" class="form-control" placeholder="Name *" required value="<?= e($edit['name'] ?? '') ?>"></div>
 <div class="col-md-3"><input name="phone" class="form-control" placeholder="Phone" value="<?= e($edit['phone'] ?? '') ?>"></div>
 <div class="col-md-4"><input name="address" class="form-control" placeholder="Address" value="<?= e($edit['address'] ?? '') ?>"></div>
 <div class="col-md-2"><button class="btn btn-success w-100"><?= $edit ? 'Update' : 'Add Supplier' ?></button></div></form></div></div>
-<table class="table table-striped"><thead><tr><th>Name</th><th>Phone</th><th>Address</th><th>Total Bought</th><th>Balance</th><th></th></tr></thead><tbody>
+<div class="table-responsive"><table class="table table-striped"><thead><tr><th>Name</th><th>Phone</th><th>Address</th><th>Total Bought</th><th>Balance</th><th></th></tr></thead><tbody>
 <?php foreach ($rows as $r): ?><tr><td><?= e($r['name']) ?></td><td><?= e($r['phone']) ?></td><td><?= e($r['address']) ?></td><td>Rs <?= money($r['bought']) ?></td><td>Rs <?= money($r['balance']) ?></td>
 <td class="text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="index.php?page=suppliers&view=<?= e($r['id']) ?>">History</a>
 <a class="btn btn-sm btn-outline-primary" href="index.php?page=suppliers&edit=<?= e($r['id']) ?>">Edit</a>
-<form method="post" class="d-inline" onsubmit="return confirm('Delete this supplier?')"><?= csrf_field() ?><input type="hidden" name="act" value="delete"><input type="hidden" name="id" value="<?= e($r['id']) ?>"><button class="btn btn-sm btn-outline-danger">Delete</button></form></td></tr>
-<?php endforeach; ?></tbody></table>
+<form method="post" class="d-inline" data-offline-entity="suppliers" data-offline-kind="delete" onsubmit="return confirm('Delete this supplier?')"><?= csrf_field() ?><input type="hidden" name="act" value="delete"><input type="hidden" name="id" value="<?= e($r['id']) ?>"><input type="hidden" name="uuid" value="<?= e($r['uuid']) ?>"><button class="btn btn-sm btn-outline-danger">Delete</button></form></td></tr>
+<?php endforeach; ?></tbody></table></div>
 <?php if ($hist !== null): ?>
 <div class="card"><div class="card-header">Purchase History &amp; Payments</div><div class="card-body">
-<table class="table table-sm"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th></tr></thead><tbody>
+<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th></tr></thead><tbody>
 <?php foreach ($hist as $h): ?><tr><td><?= e($h['invoice_no']) ?></td><td><?= e($h['purchase_date']) ?></td><td>Rs <?= money($h['total']) ?></td></tr><?php endforeach; ?>
-<?php if (!$hist): ?><tr><td colspan="3" class="text-muted">No purchases yet.</td></tr><?php endif; ?></tbody></table>
+<?php if (!$hist): ?><tr><td colspan="3" class="text-muted">No purchases yet.</td></tr><?php endif; ?></tbody></table></div>
 <h6>Record a Payment (reduces balance)</h6>
 <form method="post" class="row g-2"><?= csrf_field() ?><input type="hidden" name="act" value="pay"><input type="hidden" name="id" value="<?= e((int)$_GET['view']) ?>">
 <div class="col-md-3"><input name="amount" type="number" step="0.01" min="0" class="form-control" placeholder="Amount" required></div>
 <div class="col-md-3"><select name="method" class="form-select"><option>Cash</option><option>Bank Transfer</option><option>JazzCash</option><option>Easypaisa</option></select></div>
 <div class="col-md-4"><input name="note" class="form-control" placeholder="Note"></div>
 <div class="col-md-2"><button class="btn btn-primary">Record Payment</button></div></form>
-<h6 class="mt-3">Payment Records</h6><table class="table table-sm"><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Note</th></tr></thead><tbody>
+<h6 class="mt-3">Payment Records</h6><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Note</th></tr></thead><tbody>
 <?php foreach ($pays as $p): ?><tr><td><?= e($p['payment_date']) ?></td><td>Rs <?= money($p['amount']) ?></td><td><?= e($p['method']) ?></td><td><?= e($p['note']) ?></td></tr><?php endforeach; ?>
-</tbody></table></div></div>
+</tbody></table></div></div></div>
 <?php endif; ?>

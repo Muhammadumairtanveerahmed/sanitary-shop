@@ -43,7 +43,7 @@ if (!empty($_GET['edit'])) { $s = $db->prepare("SELECT * FROM products WHERE id=
   <div class="col-md-4 text-end"><span class="text-muted"><?= e($total) ?> products</span></div>
 </form>
 <div class="card mb-3"><div class="card-header"><?= $edit ? 'Edit Product' : 'Add Product' ?></div><div class="card-body">
-<form method="post" class="row g-2"><?= csrf_field() ?><input type="hidden" name="act" value="save"><input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>">
+<form method="post" class="row g-2" data-offline-entity="products" data-offline-kind="save"><?= csrf_field() ?><input type="hidden" name="act" value="save"><input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>"><input type="hidden" name="uuid" value="<?= e($edit['uuid'] ?? '') ?>">
   <div class="col-md-3"><label class="form-label">Name *</label><input name="name" class="form-control" required value="<?= e($edit['name'] ?? '') ?>"></div>
   <div class="col-md-2"><label class="form-label">SKU / Barcode</label><input name="sku" class="form-control" value="<?= e($edit['sku'] ?? '') ?>"></div>
   <div class="col-md-2"><label class="form-label">Category</label><select name="category_id" class="form-select"><option value="">—</option>
@@ -55,14 +55,14 @@ if (!empty($_GET['edit'])) { $s = $db->prepare("SELECT * FROM products WHERE id=
   <div class="col-md-2"><label class="form-label">Min Stock Alert</label><input name="min_stock" type="number" min="0" class="form-control" value="<?= e($edit['min_stock'] ?? '5') ?>"></div>
   <div class="col-md-2 d-flex align-items-end"><button class="btn btn-success"><?= $edit ? 'Update' : 'Add Product' ?></button></div>
 </form></div></div>
-<table class="table table-striped table-hover"><thead><tr><th>Name</th><th>SKU</th><th>Category</th><th>Purchase</th><th>Sale</th><th>Qty</th><th>Unit</th><th></th></tr></thead><tbody>
+<div class="table-responsive"><table class="table table-striped table-hover"><thead><tr><th>Name</th><th>SKU</th><th>Category</th><th>Purchase</th><th>Sale</th><th>Qty</th><th>Unit</th><th></th></tr></thead><tbody>
 <?php foreach ($rows as $r): $low = (int)$r['quantity'] <= (int)$r['min_stock']; ?>
 <tr class="<?= $low ? 'table-danger' : '' ?>"><td><?= e($r['name']) ?><?= $low ? ' <span class="badge bg-danger">Low</span>' : '' ?></td>
 <td><?= e($r['sku']) ?></td><td><?= e($r['cat']) ?></td><td>Rs <?= money($r['purchase_price']) ?></td><td>Rs <?= money($r['sale_price']) ?></td>
 <td><?= e($r['quantity']) ?></td><td><?= e($r['unit']) ?></td>
 <td class="text-nowrap"><a class="btn btn-sm btn-outline-primary" href="index.php?page=products&edit=<?= e($r['id']) ?>">Edit</a>
-<form method="post" class="d-inline" onsubmit="return confirm('Delete this product?')"><?= csrf_field() ?><input type="hidden" name="act" value="delete"><input type="hidden" name="id" value="<?= e($r['id']) ?>"><button class="btn btn-sm btn-outline-danger">Delete</button></form></td></tr>
+<form method="post" class="d-inline" data-offline-entity="products" data-offline-kind="delete" onsubmit="return confirm('Delete this product?')"><?= csrf_field() ?><input type="hidden" name="act" value="delete"><input type="hidden" name="id" value="<?= e($r['id']) ?>"><input type="hidden" name="uuid" value="<?= e($r['uuid']) ?>"><button class="btn btn-sm btn-outline-danger">Delete</button></form></td></tr>
 <?php endforeach; ?>
 <?php if (!$rows): ?><tr><td colspan="8" class="text-muted">No products found.</td></tr><?php endif; ?>
-</tbody></table>
+</tbody></table></div>
 <nav><ul class="pagination"><?php for ($i = 1; $i <= $pages; $i++): ?><li class="page-item <?= $i === $pg ? 'active' : '' ?>"><a class="page-link" href="index.php?page=products&q=<?= urlencode($q) ?>&p=<?= $i ?>"><?= $i ?></a></li><?php endfor; ?></ul></nav>

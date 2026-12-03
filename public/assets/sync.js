@@ -31,12 +31,17 @@
     return window.SanitaryDB.put('sync_queue', item);
   }
   function pushOne(item) {
-    var action = item.action === 'create_sale' ? 'create_sale' : 'sync_push';
-    var body, url;
+    var action = item.action;
+    var url, body;
     if (action === 'create_sale') {
       url = 'api.php?action=create_sale';
       body = JSON.stringify(item.record);
+    } else if (action === 'create_purchase') {
+      url = 'api.php?action=create_purchase';
+      body = JSON.stringify(item.record);
     } else {
+      // 'upsert' and 'delete' both go through sync_push; a delete record
+      // carries _delete:true and is applied by uuid on the server.
       url = 'api.php?action=sync_push';
       body = JSON.stringify({ entity: item.entity, records: [item.record] });
     }

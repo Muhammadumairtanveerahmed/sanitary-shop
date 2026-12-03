@@ -1,5 +1,6 @@
-data/*.sqlite
-data/*.db
-data/config.local.php
-data/*.log
+storage/*.sqlite
+storage/*.db
+storage/config.local.php
+storage/*.log
+storage/logs/*.log
 .DS_Store
