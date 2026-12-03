@@ -17,12 +17,35 @@
     badge.className = 'badge bg-' + cls;
   }
   function csrf() { return document.body.dataset.csrf || ''; }
+  // Retry with exponential backoff: a failed item waits longer after each
+  // attempt (30s, 1m, 2m, 4m, capped at 5m) before it is due again.
+  // last_attempt_at (ms since epoch) is stored on the item at each attempt.
+  var RETRY_BASE_MS = 30000;
+  var RETRY_MAX_MS = 300000;
+  function retryDelayMs(item) {
+    var a = Math.max(0, item.attempts || 0);
+    return Math.min(RETRY_BASE_MS * Math.pow(2, Math.min(a, 4)), RETRY_MAX_MS);
+  }
+  function isDue(item) {
+    if (!item.last_attempt_at) return true;
+    return Date.now() - item.last_attempt_at >= retryDelayMs(item);
+  }
   function getQueue() {
+    // Load both pending and failed items: failed items are retried once
+    // their backoff has elapsed. Queue items are never deleted.
     return window.SanitaryDB.openDB().then(function (db) {
       return new Promise(function (resolve, reject) {
-        var req = db.transaction('sync_queue', 'readonly').objectStore('sync_queue').index('status').getAll('pending');
-        req.onsuccess = function () { resolve(req.result || []); };
-        req.onerror = function () { reject(req.error); };
+        var store = db.transaction('sync_queue', 'readonly').objectStore('sync_queue');
+        var idx = store.index('status');
+        var out = [];
+        var p1 = idx.getAll('pending');
+        p1.onsuccess = function () {
+          out = out.concat(p1.result || []);
+          var p2 = idx.getAll('failed');
+          p2.onsuccess = function () { resolve(out.concat(p2.result || [])); };
+          p2.onerror = function () { reject(p2.error); };
+        };
+        p1.onerror = function () { reject(p1.error); };
       });
     });
   }
@@ -30,6 +53,8 @@
     item.status = status;
     return window.SanitaryDB.put('sync_queue', item);
   }
+  // Conflicts resolved in the last sync run (server version kept).
+  var recentConflicts = 0;
   function pushOne(item) {
     var action = item.action;
     var url, body;
@@ -49,27 +74,43 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d.ok) throw new Error(d.error || 'Sync failed');
+        // A conflict means the server kept its newer version; the item is
+        // resolved (marked synced) so it never retries forever.
+        if (d.conflicts && d.conflicts.length) { recentConflicts += d.conflicts.length; }
         return markQueued(item, 'synced');
       })
       .catch(function (err) {
         item.attempts = (item.attempts || 0) + 1;
+        item.last_attempt_at = Date.now();
         item.last_error = String(err && err.message || err);
         return markQueued(item, item.attempts >= 5 ? 'failed' : 'pending').then(function () { throw err; });
       });
   }
   var syncing = false;
+  var lastEmptySync = 0;
   function syncNow() {
     if (syncing || !navigator.onLine) { updateBadge(); return Promise.resolve(); }
     syncing = true;
+    recentConflicts = 0;
     setBadge('Syncing…', 'warning');
     return getQueue().then(function (queue) {
-      if (!queue.length) return pull();
-      var chain = Promise.resolve();
-      queue.forEach(function (item) { chain = chain.then(function () { return pushOne(item); }).catch(function () {}); });
-      return chain.then(pull);
+      var due = queue.filter(isDue);
+      if (!due.length) return pull();
+      // A failed item whose backoff has elapsed goes back to pending.
+      var revive = Promise.resolve();
+      due.forEach(function (item) {
+        if (item.status === 'failed') { revive = revive.then(function () { return markQueued(item, 'pending'); }); }
+      });
+      return revive.then(function () {
+        var chain = Promise.resolve();
+        due.forEach(function (item) { chain = chain.then(function () { return pushOne(item); }).catch(function () {}); });
+        return chain.then(pull);
+      });
     }).then(function () {
+      lastEmptySync = Date.now();
       setBadge('Synced', 'success');
     }).catch(function () {
+      lastEmptySync = Date.now();
       setBadge('Sync failed — will retry', 'danger');
     }).finally(function () { syncing = false; updateBadge(); });
   }
@@ -102,8 +143,19 @@
     if (!navigator.onLine) { setBadge('Offline', 'secondary'); return; }
     getQueue().then(function (q) {
       var pending = q.filter(function (i) { return i.status === 'pending'; }).length;
-      if (pending > 0) { setBadge('Pending sync: ' + pending, 'warning'); syncNow(); }
+      var failed = q.filter(function (i) { return i.status === 'failed'; }).length;
+      var due = q.filter(isDue).length;
+      if (failed > 0) { setBadge('Sync failed: ' + failed + ' — retrying', 'danger'); }
+      else if (pending > 0) { setBadge('Pending sync: ' + pending, 'warning'); }
+      else if (recentConflicts > 0) { setBadge('Synced — ' + recentConflicts + ' conflict' + (recentConflicts > 1 ? 's' : '') + ': server version kept', 'warning'); }
       else { setBadge('Online', 'success'); }
+      if (due > 0 && !syncing) { syncNow(); return; }
+      // Empty queue: still pull so local master data stays fresh, but
+      // throttled to at most once a minute (always on first load).
+      if (!syncing && pending === 0 && failed === 0 && Date.now() - lastEmptySync >= 60000) {
+        lastEmptySync = Date.now();
+        syncNow();
+      }
     }).catch(function () { setBadge('Online', 'success'); });
   }
   window.addEventListener('online', function () { setBadge('Back online — syncing…', 'warning'); syncNow(); });

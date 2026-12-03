@@ -55,6 +55,9 @@
   function queueSync(entity, record, action) {
     var item = { uuid: uuid(), entity: entity, action: action || 'upsert', record: record, idempotency_key: uuid(), status: 'pending', attempts: 0, created_at: new Date().toISOString() };
     if (!record.idempotency_key) { record.idempotency_key = item.idempotency_key; }
+    // Stamp the record's edit time (ISO) so the server can resolve
+    // conflicts: the server's newer updated_at wins on sync_push.
+    if (!record.updated_at) { record.updated_at = new Date().toISOString(); }
     return idbPut('sync_queue', item).then(function () { return item; });
   }
   function toast(msg, type) {
@@ -205,7 +208,7 @@
         var entity = form.getAttribute('data-offline-entity');
         var kind = form.getAttribute('data-offline-kind') || 'save';
         var fd = new FormData(form);
-        var rec = { uuid: (fd.get('uuid') || uuid()), idempotency_key: uuid(), sync_status: 'pending' };
+        var rec = { uuid: (fd.get('uuid') || uuid()), idempotency_key: uuid(), updated_at: new Date().toISOString(), sync_status: 'pending' };
         function done(msg) {
           toast(msg || 'Offline — saved locally. It will sync when internet returns.', 'success');
           form.reset();

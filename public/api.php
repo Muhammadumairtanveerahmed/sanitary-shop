@@ -129,7 +129,7 @@ try {
         $records = $input['records'] ?? [];
         $allowed = ['products','categories','customers','suppliers','expenses'];
         if (!in_array($entity, $allowed, true) || !is_array($records)) { api_err('Bad sync payload'); }
-        $applied = 0; $skipped = 0;
+        $applied = 0; $skipped = 0; $conflicts = [];
         foreach ($records as $r) {
             $idem = (string)($r['idempotency_key'] ?? $r['uuid'] ?? uuid());
             $chk = $db->prepare("SELECT id FROM sync_logs WHERE idempotency_key = ? AND status = 'synced'");
@@ -144,9 +144,23 @@ try {
                 }
                 // Portable upsert by uuid (works on MySQL and SQLite): never
                 // overwrite stock blindly — stock is only changed by sale/purchase deltas.
-                $exists = $db->prepare("SELECT id FROM $entity WHERE uuid = ?");
+                $exists = $db->prepare("SELECT id, updated_at FROM $entity WHERE uuid = ?");
                 $exists->execute([(string)($r['uuid'] ?? '')]);
                 $row = $exists->fetch();
+                // Conflict rule: the server's newer updated_at wins. If the
+                // incoming record carries a parseable updated_at older than
+                // the server's, skip the overwrite and report a conflict.
+                // Records without a parseable updated_at apply as before.
+                if ($row && !empty($r['updated_at'])) {
+                    $incomingTs = strtotime((string)$r['updated_at']);
+                    $serverTs = !empty($row['updated_at']) ? strtotime((string)$row['updated_at']) : false;
+                    if ($incomingTs !== false && $serverTs !== false && $serverTs > $incomingTs) {
+                        $conflicts[] = ['entity' => $entity, 'uuid' => (string)($r['uuid'] ?? '')];
+                        $skipped++;
+                        log_sync($db, $entity, (string)($r['uuid'] ?? ''), 'push', 'conflict', $idem);
+                        continue;
+                    }
+                }
                 if ($entity === 'products') {
                     // An offline product may point at a category that was itself
                     // created offline and not synced yet — keep the product, drop the link.
@@ -194,12 +208,12 @@ try {
                 log_sync($db, $entity, (string)($r['uuid'] ?? ''), 'push', 'failed', $idem, $e->getMessage());
             }
         }
-        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped]);
+        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped, 'conflicts' => $conflicts]);
     }
     if ($action === 'sync_pull') {
         $since = $_GET['since'] ?? '2000-01-01 00:00:00';
         $out = [];
-        foreach (['products','categories','customers','suppliers'] as $t) {
+        foreach (['products','categories','customers','suppliers','expenses'] as $t) {
             $s = $db->prepare("SELECT * FROM $t WHERE updated_at > ? ORDER BY updated_at LIMIT 200");
             $s->execute([$since]);
             $out[$t] = $s->fetchAll();

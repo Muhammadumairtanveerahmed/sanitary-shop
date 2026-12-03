@@ -75,6 +75,31 @@ sanitary-shop-web/
    categories, customers, suppliers and expenses all work this way, as
    well as deletes. The server applies queued records idempotently
    (`api.php` `sync_push` / `create_sale` / `create_purchase`).
+
+## Offline sync — how it behaves
+
+- **Retry.** A failed push increments `attempts` and stamps
+  `last_attempt_at` on the queue item. After 5 attempts the item is
+  `failed`, not deleted. `sync.js` retries failed items with exponential
+  backoff (30s, 1m, 2m, 4m, capped at 5m); a retried item goes back to
+  `pending`. The badge shows `Sync failed: N — retrying` while any item
+  is failed.
+- **Pull.** `syncNow()` always ends with a `pull()`, even with an empty
+  queue, so local master data (products for offline POS search) stays
+  fresh. The empty-queue pull is throttled to at most once a minute,
+  except on first load / fresh login, when it runs immediately. `sync_pull`
+  covers products, categories, customers, suppliers and expenses — never
+  sales or purchases (relational items, server-rendered reports).
+- **Conflicts.** Offline records carry `updated_at` (ISO, stamped by
+  `queueSync` in `app.js`). On `sync_push` the server compares it with
+  the row's `updated_at`: if the server's is newer, the overwrite is
+  skipped and the record is reported in `conflicts: [{entity, uuid}]`
+  (the server version wins). Records without a parseable `updated_at`
+  apply as before. The client marks conflicted queue items `synced` so
+  they never retry forever, and the badge shows the conflict count.
+- **Status.** The `#sync-badge` in `views/layout.php` shows `Online`,
+  `Offline`, `Pending sync: N`, `Sync failed: N — retrying`,
+  `Syncing…`, `Synced`, and the conflict note above.
 6. **No dummy pages.** Every `?page=` value maps to a working view; there
    are no placeholder buttons or dead links.
 
