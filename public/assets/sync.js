@@ -5,7 +5,7 @@
 // server confirms. Local pending sales/purchases are pushed first and are never
 // overwritten by a pull; stock is applied as deltas on the server, never by
 // blindly overwriting the quantity. Conflict resolution: server updated_at wins
-// for master data (products/categories/customers/suppliers), except local
+// for master data (products/categories/customers/suppliers/expenses), except local
 // pending records, which are pushed first.
 (function () {
   'use strict';
