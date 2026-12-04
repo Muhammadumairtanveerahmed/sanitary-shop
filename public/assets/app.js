@@ -223,6 +223,9 @@
       toast(msg || 'Offline — saved locally. It will sync when internet returns.', 'success');
       form.reset();
       if (window.SanitarySync) window.SanitarySync.updateBadge();
+      // Show the just-queued record immediately: re-render the pending
+      // rows (idempotent — previously injected rows are removed first).
+      try { if (typeof renderPendingRows === 'function') renderPendingRows(); } catch (e) {}
     }
     if (kind === 'delete') {
       rec._delete = true;
@@ -298,12 +301,20 @@
       return [r.invoice_no || '', (r.purchase_date || '').slice(0, 10), (look.suppliers || {})[r.supplier_id] || '—', 'Rs ' + money(r.total || 0)];
     }, lookups: ['suppliers'] }
   };
+  // Drop rows injected by an earlier renderPendingRows() call. Injected
+  // rows carry data-pending-row; server-rendered rows never do, so this
+  // can never remove a real row. Makes re-rendering idempotent.
+  function clearPendingRows(tbody) {
+    var old = tbody.querySelectorAll('tr[data-pending-row]');
+    for (var i = 0; i < old.length; i++) { old[i].remove(); }
+  }
   function renderPendingRows() {
     var m = window.location.search.match(/[?&]page=([^&]+)/);
     var cfg = PENDING_LISTS[m ? m[1] : 'dashboard'];
     if (!cfg) return;
     var tbody = document.querySelector('table.table-striped tbody'); // the main list (not the small form/history tables)
     if (!tbody) return;
+    clearPendingRows(tbody);
     idbAll(cfg.store).then(function (rows) {
       var pending = rows.filter(function (r) { return r.sync_status === 'pending'; });
       if (!pending.length) return;
@@ -320,9 +331,14 @@
         // Drop the "No ... found." placeholder row, if that is all there is.
         var ph = tbody.querySelector('tr td.text-muted[colspan]');
         if (ph && ph.closest('tr')) { ph.closest('tr').remove(); }
+        // A second render may have appended rows while this one was
+        // waiting on IndexedDB — drop them before appending, so the
+        // table ends up with exactly one set of pending rows.
+        clearPendingRows(tbody);
         pending.forEach(function (r) {
           var tr = document.createElement('tr');
           tr.className = 'table-warning';
+          tr.setAttribute('data-pending-row', '1');
           cfg.cells(r, look).forEach(function (txt) {
             var td = document.createElement('td'); td.textContent = txt; tr.appendChild(td);
           });

@@ -8,6 +8,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($name === '') { flash('Product name is required.', 'error'); }
         else {
             $id = post_int('id');
+            // SKU must be unique: a duplicate would throw an uncaught
+            // exception (HTTP 500) on INSERT/UPDATE. Check first and fail
+            // visibly with a normal redirect instead. Empty SKU is stored
+            // as NULL, and NULLs are never duplicates, so only check
+            // non-empty SKUs. Portable on MySQL and SQLite.
+            if ($sku !== '') {
+                $chk = $db->prepare($id ? "SELECT COUNT(*) FROM products WHERE sku = ? AND id != ?" : "SELECT COUNT(*) FROM products WHERE sku = ?");
+                $chk->execute($id ? [$sku, $id] : [$sku]);
+                if ((int)$chk->fetchColumn() > 0) { flash("SKU '" . $sku . "' already exists. Please use a different SKU.", 'error'); redirect('index.php?page=products'); }
+            }
             $data = [$name, $sku !== '' ? $sku : null, post_int('category_id') ?: null, post_float('purchase_price'), post_float('sale_price'), post_int('quantity'), post_str('unit', 'Piece'), post_int('min_stock', 5)];
             if ($id) {
                 $db->prepare("UPDATE products SET name=?, sku=?, category_id=?, purchase_price=?, sale_price=?, quantity=?, unit=?, min_stock=?, updated_at=? WHERE id=?")
