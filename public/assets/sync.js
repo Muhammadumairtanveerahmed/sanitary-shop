@@ -93,6 +93,52 @@
     item.status = status;
     return window.SanitaryDB.put('sync_queue', item);
   }
+  // Local stores whose records carry sync_status. The entity names used
+  // by queueSync are the store names in every case, so item.entity is
+  // the store name for products, categories, customers, suppliers,
+  // expenses, purchases and sales alike.
+  var LOCAL_STORES = ['products', 'categories', 'customers', 'suppliers', 'expenses', 'purchases', 'sales'];
+  function showRenameToast(rename, displayName) {
+    var msg = "SKU '" + rename.old_sku + "' pehle se thi — '" + displayName + "' ko '" + rename.new_sku + "' kar diya gaya.";
+    try {
+      if (window.SanitaryDB && typeof window.SanitaryDB.toast === 'function') { window.SanitaryDB.toast(msg, 'success'); }
+    } catch (e) { /* a missing toast must never break the sync */ }
+  }
+  // After the server confirms a queue item, the matching LOCAL record
+  // must be marked synced too — pull() skips records still marked
+  // pending, so without this the 'Pending sync' row would never
+  // disappear. If the server renamed the SKU (duplicate), the local
+  // copy gets the new SKU and the user is told. Defensive throughout:
+  // this always resolves and can never break the sync.
+  function markLocalSynced(item, renamed) {
+    var store = item.entity;
+    var recUuid = item.record && item.record.uuid;
+    var rename = null;
+    (renamed || []).forEach(function (r) { if (r && r.uuid === recUuid) rename = r; });
+    if (!recUuid || LOCAL_STORES.indexOf(store) === -1) {
+      if (rename) showRenameToast(rename, recUuid);
+      return Promise.resolve();
+    }
+    try {
+      return window.SanitaryDB.all(store).then(function (recs) {
+        var rec = null;
+        (recs || []).forEach(function (x) { if (x && x.uuid === recUuid) rec = x; });
+        if (!rec) { if (rename) showRenameToast(rename, recUuid); return; }
+        rec.sync_status = 'synced';
+        if (rename && rename.new_sku) rec.sku = rename.new_sku;
+        return window.SanitaryDB.put(store, rec).then(function () {
+          if (rename) showRenameToast(rename, rec.name || recUuid);
+        });
+      }).catch(function () {
+        // A store read/write failing must never break the sync; the
+        // server already has the record. Still surface a rename.
+        if (rename) showRenameToast(rename, recUuid);
+      });
+    } catch (e) {
+      if (rename) showRenameToast(rename, recUuid);
+      return Promise.resolve();
+    }
+  }
   // Conflicts resolved in the last sync run (server version kept).
   var recentConflicts = 0;
   function pushOne(item) {
@@ -132,7 +178,7 @@
         // A conflict means the server kept its newer version; the item is
         // resolved (marked synced) so it never retries forever.
         if (d.conflicts && d.conflicts.length) { recentConflicts += d.conflicts.length; }
-        return markQueued(item, 'synced');
+        return markQueued(item, 'synced').then(function () { return markLocalSynced(item, d.renamed); });
       })
       .catch(function (err) {
         if (err && err.sessionExpired) {
@@ -147,12 +193,71 @@
   }
   var syncing = false;
   var lastEmptySync = 0;
+  // Orphan re-queue: a local record stuck 'pending' whose queue item was
+  // lost — or was silently marked 'synced' by the old bug that swallowed
+  // per-record failures (e.g. a duplicate-SKU product like 'ali') — would
+  // otherwise never sync. Give each exactly one new queue item. A record
+  // with a live (pending/failed) queue item is untouched; a 'synced'
+  // queue item does not block it, but its idempotency key is reused so
+  // the server dedupe recognises an already-landed sale/purchase instead
+  // of duplicating it. (Local records always carry their original
+  // idempotency_key — stamped before they were stored — so the same
+  // protection holds when no queue item survives at all.)
+  var ORPHAN_SPECS = [
+    { store: 'products', action: 'upsert' },
+    { store: 'categories', action: 'upsert' },
+    { store: 'customers', action: 'upsert' },
+    { store: 'suppliers', action: 'upsert' },
+    { store: 'expenses', action: 'upsert' },
+    { store: 'purchases', action: 'create_purchase' },
+    { store: 'sales', action: 'create_sale' }
+  ];
+  function getAllQueueItems() {
+    try {
+      return window.SanitaryDB.all('sync_queue').catch(function () { return []; });
+    } catch (e) { return Promise.resolve([]); }
+  }
+  function requeueOrphans() {
+    return Promise.resolve().then(function () { return getAllQueueItems(); }).then(function (all) {
+      var live = {};
+      var syncedKey = {};
+      (all || []).forEach(function (it) {
+        var u = it && it.record && it.record.uuid;
+        if (!u) return;
+        if (it.status === 'pending' || it.status === 'failed') { live[u] = true; }
+        else if (it.status === 'synced' && it.record.idempotency_key) { syncedKey[u] = it.record.idempotency_key; }
+      });
+      var jobs = ORPHAN_SPECS.map(function (spec) {
+        return window.SanitaryDB.all(spec.store).then(function (recs) {
+          var chain = Promise.resolve();
+          (recs || []).forEach(function (rec) {
+            if (!rec || !rec.uuid || rec.sync_status !== 'pending' || live[rec.uuid]) return;
+            live[rec.uuid] = true; // exactly once per scan
+            chain = chain.then(function () {
+              // Reuse the original idempotency key when one survives, so
+              // an already-landed record is deduped, not duplicated.
+              if (!rec.idempotency_key && syncedKey[rec.uuid]) { rec.idempotency_key = syncedKey[rec.uuid]; }
+              var sortTs = rec.updated_at;
+              return window.SanitaryDB.queueSync(spec.store, rec, spec.action).then(function (qi) {
+                // Sort before later dependent items (e.g. a sale that
+                // references this product).
+                qi.created_at = sortTs || rec.updated_at || qi.created_at;
+                return window.SanitaryDB.put('sync_queue', qi);
+              });
+            });
+          });
+          return chain;
+        }).catch(function () { /* one store failing must not block the sync */ });
+      });
+      return Promise.all(jobs);
+    }).catch(function () { /* never break the sync */ });
+  }
   function syncNow() {
     if (syncing || !navigator.onLine || sessionExpired) { updateBadge(); return Promise.resolve(); }
     syncing = true;
     recentConflicts = 0;
     setBadge('Syncing…', 'warning');
-    return getQueue().then(function (queue) {
+    return requeueOrphans().then(function () { return getQueue(); }).then(function (queue) {
       var due = queue.filter(isDue);
       if (!due.length) return pull();
       // Fresh CSRF token first: the page may have been open for hours.

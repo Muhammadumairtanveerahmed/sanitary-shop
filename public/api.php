@@ -141,7 +141,7 @@ try {
         $records = $input['records'] ?? [];
         $allowed = ['products','categories','customers','suppliers','expenses'];
         if (!in_array($entity, $allowed, true) || !is_array($records)) { api_err('Bad sync payload'); }
-        $applied = 0; $skipped = 0; $conflicts = []; $failed = [];
+        $applied = 0; $skipped = 0; $conflicts = []; $failed = []; $renamed = [];
         foreach ($records as $r) {
             $idem = (string)($r['idempotency_key'] ?? $r['uuid'] ?? uuid());
             $chk = $db->prepare("SELECT id FROM sync_logs WHERE idempotency_key = ? AND status = 'synced'");
@@ -186,8 +186,34 @@ try {
                         $db->prepare("UPDATE products SET name=?, sku=?, category_id=?, purchase_price=?, sale_price=?, unit=?, min_stock=?, updated_at=? WHERE uuid=?")
                            ->execute([$r['name'], $r['sku'] ?? null, $catId, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5, now_ts(), $r['uuid']]);
                     } else {
-                        $db->prepare("INSERT INTO products (uuid, name, sku, category_id, purchase_price, sale_price, quantity, unit, min_stock, sync_status) VALUES (?,?,?,?,?,?,?,?,?, 'synced')")
-                           ->execute([$r['uuid'], $r['name'], $r['sku'] ?? null, $catId, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['quantity'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5]);
+                        // INSERT path only: a duplicate SKU (an offline
+                        // product whose SKU already exists on the server)
+                        // can never land as-is. Retry with a suffixed SKU
+                        // (-2, -3, ...) so the product lands instead of
+                        // being swallowed, and report the rename to the
+                        // client. The UPDATE path above never renames.
+                        $baseSku = $r['sku'] ?? null;
+                        $inserted = false;
+                        for ($attempt = 0; $attempt < 10 && !$inserted; $attempt++) {
+                            $trySku = $attempt === 0 ? $baseSku : $baseSku . '-' . ($attempt + 1);
+                            try {
+                                $db->prepare("INSERT INTO products (uuid, name, sku, category_id, purchase_price, sale_price, quantity, unit, min_stock, sync_status) VALUES (?,?,?,?,?,?,?,?,?, 'synced')")
+                                   ->execute([$r['uuid'], $r['name'], $trySku, $catId, $r['purchase_price'] ?? 0, $r['sale_price'] ?? 0, $r['quantity'] ?? 0, $r['unit'] ?? 'Piece', $r['min_stock'] ?? 5]);
+                                $inserted = true;
+                                if ($attempt > 0) {
+                                    $renamed[] = ['uuid' => (string)($r['uuid'] ?? ''), 'old_sku' => (string)$baseSku, 'new_sku' => (string)$trySku];
+                                }
+                            } catch (Throwable $ie) {
+                                $iem = $ie->getMessage();
+                                // Only a duplicate-SKU error retries with a
+                                // suffix (MySQL 1062 / SQLite 19, both
+                                // SQLSTATE 23000 mentioning products.sku).
+                                // Any other error falls through to the
+                                // per-record failure handling below.
+                                if (strpos($iem, '23000') === false || strpos($iem, 'products.sku') === false) { throw $ie; }
+                                if ($attempt === 9) { throw $ie; }
+                            }
+                        }
                     }
                 } elseif ($entity === 'categories') {
                     if ($row) {
@@ -224,7 +250,7 @@ try {
                 $failed[] = ['entity' => $entity, 'uuid' => (string)($r['uuid'] ?? ''), 'error' => $e->getMessage()];
             }
         }
-        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped, 'conflicts' => $conflicts, 'failed' => $failed]);
+        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped, 'conflicts' => $conflicts, 'failed' => $failed, 'renamed' => $renamed]);
     }
     if ($action === 'csrf_token') {
         // GET, session-authenticated: returns a fresh CSRF token so sync.js
