@@ -141,7 +141,7 @@ try {
         $records = $input['records'] ?? [];
         $allowed = ['products','categories','customers','suppliers','expenses'];
         if (!in_array($entity, $allowed, true) || !is_array($records)) { api_err('Bad sync payload'); }
-        $applied = 0; $skipped = 0; $conflicts = [];
+        $applied = 0; $skipped = 0; $conflicts = []; $failed = [];
         foreach ($records as $r) {
             $idem = (string)($r['idempotency_key'] ?? $r['uuid'] ?? uuid());
             $chk = $db->prepare("SELECT id FROM sync_logs WHERE idempotency_key = ? AND status = 'synced'");
@@ -218,9 +218,13 @@ try {
                 $applied++;
             } catch (Throwable $e) {
                 log_sync($db, $entity, (string)($r['uuid'] ?? ''), 'push', 'failed', $idem, $e->getMessage());
+                // Report the failure to the client instead of silently
+                // dropping the record: the client must NOT mark this queue
+                // item synced, or the data is lost without a trace.
+                $failed[] = ['entity' => $entity, 'uuid' => (string)($r['uuid'] ?? ''), 'error' => $e->getMessage()];
             }
         }
-        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped, 'conflicts' => $conflicts]);
+        api_out(['ok' => true, 'applied' => $applied, 'skipped' => $skipped, 'conflicts' => $conflicts, 'failed' => $failed]);
     }
     if ($action === 'csrf_token') {
         // GET, session-authenticated: returns a fresh CSRF token so sync.js

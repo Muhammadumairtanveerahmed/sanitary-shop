@@ -15,6 +15,27 @@
     if (!badge) return;
     badge.textContent = text;
     badge.className = 'badge bg-' + cls;
+    bindBadgeClick();
+  }
+  // Clicking the badge shows WHY items failed — no DevTools needed.
+  // Guarded against double-binding: setBadge runs on every update.
+  var badgeClickBound = false;
+  function failedLines(q) {
+    return q.filter(function (i) { return i.status === 'failed'; }).map(function (i) {
+      return (i.entity || i.action || 'record') + ' — ' + (i.last_error || 'unknown error');
+    });
+  }
+  function showFailedDetails() {
+    getQueue().then(function (q) {
+      var lines = failedLines(q);
+      alert(lines.length ? ('Sync failed:\n' + lines.join('\n')) : 'No failed items');
+    }).catch(function () { alert('Could not read the sync queue'); });
+  }
+  function bindBadgeClick() {
+    if (badgeClickBound || !badge) return;
+    badgeClickBound = true;
+    badge.addEventListener('click', showFailedDetails);
+    badge.style.cursor = 'pointer';
   }
   function csrf() { return document.body.dataset.csrf || ''; }
   // Session expiry: the queue must survive a logged-out session. When a
@@ -98,6 +119,16 @@
       })
       .then(function (d) {
         if (!d.ok) throw new Error(d.error || 'Sync failed');
+        // A per-record failure (e.g. duplicate SKU) is reported in d.failed:
+        // do NOT mark this item synced — throw so it flows through the
+        // existing failed path below (attempts++, backoff, status failed
+        // after 5) with the server's reason in last_error.
+        if (d.failed && d.failed.length) {
+          var myUuid = item.record && item.record.uuid;
+          var hit = null;
+          d.failed.forEach(function (f) { if (f && f.uuid === myUuid) hit = f; });
+          if (hit) { item.last_error = String(hit.error || 'Sync failed'); throw new Error(item.last_error); }
+        }
         // A conflict means the server kept its newer version; the item is
         // resolved (marked synced) so it never retries forever.
         if (d.conflicts && d.conflicts.length) { recentConflicts += d.conflicts.length; }
@@ -193,6 +224,9 @@
       // too, so offline-saved records are visible even before they sync.
       var dash = document.getElementById('dash-pending-sync');
       if (dash) { dash.textContent = String(pending + failed); }
+      // Hovering the badge shows the same failure reasons as clicking it.
+      var badgeEl = document.getElementById('sync-badge');
+      if (badgeEl) { badgeEl.title = failedLines(q).join('\n'); }
       if (failed > 0) { setBadge('Sync failed: ' + failed + ' — retrying', 'danger'); }
       else if (pending > 0) { setBadge('Pending sync: ' + pending, 'warning'); }
       else if (recentConflicts > 0) { setBadge('Synced — ' + recentConflicts + ' conflict' + (recentConflicts > 1 ? 's' : '') + ': server version kept', 'warning'); }
