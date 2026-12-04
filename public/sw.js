@@ -25,7 +25,7 @@
 // NOTE: Service Workers only run on HTTPS or localhost. On the plain
 // HTTP Linode IP this worker cannot register — use the DuckDNS domain
 // with Certbot HTTPS (see deploy/DEPLOY.md). On localhost it works.
-var CACHE = 'sanitary-shop-v7';
+var CACHE = 'sanitary-shop-v8';
 var SHELL = [
   'index.php?page=login',
   'assets/bootstrap.min.css',
