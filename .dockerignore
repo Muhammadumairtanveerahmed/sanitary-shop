@@ -1,0 +1,27 @@
+# VCS / IDE
+.git
+.gitignore
+.github
+.jenkins
+.idea
+.vscode
+
+# Secrets + runtime data (never bake into image)
+storage/config.local.php
+storage/*.sqlite
+storage/*.db
+storage/*.log
+storage/logs/*
+!storage/logs/.gitkeep
+
+# Docker artifacts
+.dockerignore
+docker-compose*.yml
+.env
+.env.*
+
+# Docs / CI / deploy extras not needed inside image
+*.md
+deploy
+docs
+Jenkinsfile

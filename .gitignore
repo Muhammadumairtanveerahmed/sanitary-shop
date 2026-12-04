@@ -4,3 +4,7 @@ storage/config.local.php
 storage/*.log
 storage/logs/*.log
 .DS_Store
+
+# local secrets for docker compose / app
+.env
+!.env.example

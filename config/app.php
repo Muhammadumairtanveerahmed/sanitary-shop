@@ -7,7 +7,12 @@ $local = __DIR__ . '/../storage/config.local.php';
 if (file_exists($local)) {
     $localCfg = require $local;
     if (is_array($localCfg)) {
-        foreach ($localCfg as $k => $v) { $_ENV[$k] = $v; }
+        foreach ($localCfg as $k => $v) {
+            $_ENV[$k] = $v;
+            // getenv() reads the real process env, NOT $_ENV. Mirror local
+            // config into it (without clobbering real env vars, which win).
+            if (getenv($k) === false && is_scalar($v)) { putenv($k . '=' . $v); }
+        }
     }
 }
 return [
