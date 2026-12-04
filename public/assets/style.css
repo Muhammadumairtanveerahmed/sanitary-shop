@@ -76,6 +76,10 @@ a { transition: color var(--ss-transition); }
 .app-shell { min-height: 100vh; }
 .sidebar {
   width: 248px;
+  min-width: 248px;          /* never shrink */
+  max-width: 248px;
+  flex: 0 0 248px;           /* fixed flex basis; page content can't squeeze it */
+  flex-shrink: 0;
   min-height: 100vh;
   position: sticky;
   top: 0;
@@ -256,12 +260,10 @@ hr { border-color: var(--ss-border); opacity: 1; }
 }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 992px) {
-  .sidebar { width: 210px; }
-}
+@media (max-width: 992px) { .sidebar { width: 210px; min-width: 210px; max-width: 210px; flex-basis: 210px; } }
 @media (max-width: 768px) {
   .app-shell { flex-direction: column; }
-  .sidebar { width: 100%; min-height: auto; height: auto; position: static; border-right: 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .sidebar { width: 100%; min-width: 0; max-width: none; flex: 0 0 auto; min-height: auto; height: auto; position: static; border-right: 0; border-bottom: 1px solid rgba(255,255,255,.06); }
   .sidebar .nav { flex-direction: row; flex-wrap: wrap; gap: .25rem; }
   .sidebar .nav-link { padding: .4rem .65rem; font-size: .88rem; }
   main { padding: 1rem !important; }
