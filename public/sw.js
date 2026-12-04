@@ -5,8 +5,13 @@
 // change-password pages, which do not use the layout).
 //
 // What it does:
-//  - Install: precache ONLY static assets (never pages — a logged-out
-//    fetch of a page would cache the login HTML under the wrong URL).
+//  - Install: precache static assets + the LOGIN page (index.php?page=login).
+//    The login page is safe to precache: it is the same public HTML for
+//    everyone, so a DNS failure / no-network navigation can still open it
+//    from cache. App pages are NEVER precached here — a logged-out fetch
+//    of a page would cache the login HTML under the wrong URL (guarded by
+//    the !res.redirected check below). App pages are cached on visit and
+//    by prefetchOfflinePages() in app.js (after login, while online).
 //  - Navigations (?page=...): network-first; cache ONLY a same-origin
 //    GET 200 response that was NOT redirected (never a 302 login
 //    redirect, never a non-200). Cache key is the FULL URL including
@@ -20,8 +25,9 @@
 // NOTE: Service Workers only run on HTTPS or localhost. On the plain
 // HTTP Linode IP this worker cannot register — use the DuckDNS domain
 // with Certbot HTTPS (see deploy/DEPLOY.md). On localhost it works.
-var CACHE = 'sanitary-shop-v4';
+var CACHE = 'sanitary-shop-v5';
 var SHELL = [
+  'index.php?page=login',
   'assets/bootstrap.min.css',
   'assets/bootstrap.bundle.min.js',
   'assets/style.css',
@@ -38,7 +44,7 @@ self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
     return Promise.all(SHELL.map(function (u) {
       return fetch(u).then(function (res) {
-        if (res.ok) { return c.put(u, res); }
+        if (res.ok && !res.redirected) { return c.put(u, res); }
         console.log('[SW] install: could not cache', u, '(status ' + res.status + ')');
       }).catch(function (err) {
         console.log('[SW] install: could not cache', u, err);
