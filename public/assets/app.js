@@ -351,9 +351,6 @@
     }).catch(function () {});
   }
   document.addEventListener('DOMContentLoaded', renderPendingRows);
-  // After a successful sync, server-confirmed records are marked synced in
-  // IndexedDB — drop the yellow "Pending sync" rows without a page reload.
-  window.addEventListener('sanitary-pending-changed', renderPendingRows);
 
   // ---------- Offline page prefetch ----------
   // Once per tab session, while online, fetch every app page in the

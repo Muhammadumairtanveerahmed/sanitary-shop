@@ -99,7 +99,7 @@
   // expenses, purchases and sales alike.
   var LOCAL_STORES = ['products', 'categories', 'customers', 'suppliers', 'expenses', 'purchases', 'sales'];
   function showRenameToast(rename, displayName) {
-    var msg = "SKU '" + rename.old_sku + "' pehle se thi — '" + displayName + "' ko '" + rename.new_sku + "' kar diya gaya.";
+    var msg = "SKU '" + rename.old_sku + "' already existed — renamed '" + displayName + "' to '" + rename.new_sku + "'.";
     try {
       if (window.SanitaryDB && typeof window.SanitaryDB.toast === 'function') { window.SanitaryDB.toast(msg, 'success'); }
     } catch (e) { /* a missing toast must never break the sync */ }
@@ -284,7 +284,6 @@
       lastEmptySync = Date.now();
       if (sessionExpired) { setBadge('Session expired — please log in again', 'danger'); }
       else { setBadge('Synced', 'success'); }
-      return reconcilePendingWithServer();
     }).catch(function () {
       lastEmptySync = Date.now();
       if (sessionExpired) { setBadge('Session expired — please log in again', 'danger'); }
@@ -319,46 +318,6 @@
       })
       .catch(function () { /* offline — pull later */ });
   }
-  // Reconcile local records left 'pending' even though the SERVER already has
-  // them. This happens when a queue item was marked synced but the matching
-  // local record was not (e.g. a duplicate-SKU rename, or an older client),
-  // and pull() deliberately skips pending records. Match by UUID against the
-  // server list: only records the server actually has are cleared. Genuinely
-  // new local records (not on the server) stay pending and still sync.
-  function reconcilePendingWithServer() {
-    if (!navigator.onLine || sessionExpired) return Promise.resolve();
-    var jobs = LOCAL_STORES.map(function (store) {
-      return fetch('api.php?action=list&entity=' + encodeURIComponent(store), { credentials: 'same-origin' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          if (!d || !d.ok || !d.rows) return;
-          var byUuid = {};
-          d.rows.forEach(function (srv) { if (srv && srv.uuid) byUuid[srv.uuid] = srv; });
-          return window.SanitaryDB.all(store).then(function (local) {
-            var chain = Promise.resolve();
-            (local || []).forEach(function (rec) {
-              if (!rec || !rec.uuid || rec.sync_status !== 'pending') return;
-              var srv = byUuid[rec.uuid];
-              if (!srv || srv.sync_status === 'pending') return; // not confirmed yet
-              chain = chain.then(function () {
-                return window.SanitaryDB.put(store, Object.assign({}, rec, {
-                  sync_status: 'synced',
-                  sku: srv.sku !== undefined ? srv.sku : rec.sku,
-                  updated_at: srv.updated_at || rec.updated_at
-                }));
-              });
-            });
-            return chain;
-          });
-        })
-        .catch(function () {});
-    });
-    return Promise.all(jobs).then(function () {
-      // Let app.js remove the yellow "Pending sync" rows it injected.
-      try { window.dispatchEvent(new Event('sanitary-pending-changed')); } catch (e) {}
-    });
-  }
-
   function updateBadge() {
     if (!navigator.onLine) { setBadge('Offline', 'secondary'); return; }
     if (sessionExpired) { setBadge('Session expired — please log in again', 'danger'); return; }
@@ -389,12 +348,6 @@
   window.addEventListener('online', function () { sessionExpired = false; setBadge('Back online — syncing…', 'warning'); syncNow(); });
   window.addEventListener('offline', function () { setBadge('Offline', 'secondary'); });
   document.addEventListener('DOMContentLoaded', updateBadge);
-  // Clear stale "Pending sync" ghosts on every page load: a local record
-  // whose UUID already exists on the server was synced by an older client
-  // and must not keep showing as pending forever.
-  document.addEventListener('DOMContentLoaded', function () {
-    if (navigator.onLine) { reconcilePendingWithServer(); }
-  });
   setInterval(updateBadge, 30000);
-  window.SanitarySync = { syncNow: syncNow, updateBadge: updateBadge, pull: pull, reconcilePendingWithServer: reconcilePendingWithServer };
+  window.SanitarySync = { syncNow: syncNow, updateBadge: updateBadge, pull: pull };
 })();

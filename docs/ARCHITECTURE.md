@@ -52,7 +52,7 @@ sanitary-shop-web/
 │   ├── ubuntu-setup.sh Ubuntu/Linode deploy: PHP + MySQL + Nginx, DB,
 │   │                    schema import, Nginx site. Idempotent — safe to
 │   │                    re-run (schema uses IF NOT EXISTS).
-│   └── DEPLOY.md       Step-by-step deploy guide (Roman Urdu).
+│   └── DEPLOY.md       Step-by-step deploy guide.
 └── docs/
     └── ARCHITECTURE.md This file.
 ```
@@ -89,7 +89,7 @@ sanitary-shop-web/
   `/assets/*` and can never serve page navigations — that was the
   original offline failure. The old `assets/sw.js` is now a stub that
   unregisters the retired worker and deletes its `sanitary-shop-v3`
-  cache. Cache name is versioned (`sanitary-shop-v4`); activate deletes
+  cache. Cache name is versioned (`sanitary-shop-v5`); activate deletes
   all older caches. `skipWaiting()` + `clients.claim()` are on.
 - **HTTPS is required.** Service Workers only register on HTTPS or
   localhost. The live site's plain HTTP IP (`http://139.162.28.164/`)

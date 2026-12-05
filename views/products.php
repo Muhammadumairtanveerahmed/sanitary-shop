@@ -41,7 +41,7 @@ $where = ''; $params = [];
 if ($q !== '') { $where = "WHERE p.name LIKE ? OR p.sku LIKE ?"; $params = ["%$q%", "%$q%"]; }
 $stmt = $db->prepare("SELECT COUNT(*) FROM products p $where"); $stmt->execute($params); $total = (int)$stmt->fetchColumn();
 $pages = max(1, (int)ceil($total / $per));
-$stmt = $db->prepare("SELECT p.*, c.name AS cat FROM products p LEFT JOIN categories c ON c.id=p.category_id $where ORDER BY p.id DESC LIMIT $per OFFSET $off");
+$stmt = $db->prepare("SELECT p.*, c.name AS cat FROM products p LEFT JOIN categories c ON c.id=p.category_id $where ORDER BY p.name LIMIT $per OFFSET $off");
 $stmt->execute($params); $rows = $stmt->fetchAll();
 $cats = $db->query("SELECT * FROM categories ORDER BY name")->fetchAll();
 $edit = null;

@@ -1,127 +1,129 @@
-# Sanitary Shop — Linode (Ubuntu VPS) par deploy karne ke steps
+# Deploying to an Ubuntu VPS (Linode)
 
-Ye guide aap ke Linode server `ubuntu-ap-south` (IP: `139.162.28.164`, Singapore, Linode 2 GB, Running) ke liye hai.
+This guide deploys the Sanitary Shop Management System to an Ubuntu 24.04 VPS (tested on a Linode 2 GB instance, Singapore region). It installs PHP, MySQL and Nginx, creates the database, imports the schema, and configures Nginx — optionally with a free HTTPS domain, which is **required for offline mode**.
 
-## Kya chahiye
+> Replace `<server-ip>` with your server's IP address throughout this guide.
 
-- Linode server par SSH access (root ya sudo user)
-- Project zip: `Sanitary-Shop-Management-System-PHP.zip` (ye wali zip, jis mein `deploy/` folder bhi hai)
-- Offline / Service Worker ke liye **domain + HTTPS zaroori hai** (neeche "Domain + HTTPS" dekhein) — plain HTTP IP par site chalegi, lekin offline kaam nahi karega.
+## Requirements
+
+- SSH access to the server (root or a sudo user)
+- The project zip: `Sanitary-Shop-Management-System-PHP.zip` (which includes the `deploy/` folder)
+- A domain with HTTPS is required for the Service Worker / offline mode (see [Domain + HTTPS](#domain--https-duckdns--required-for-offline-mode) below). On a plain HTTP IP the site runs, but offline mode never works.
 
 ## Steps
 
-### 1. Zip server par bhejein (apne computer se)
+### 1. Upload the zip to the server (from your computer)
 
 ```bash
-scp Sanitary-Shop-Management-System-PHP.zip root@139.162.28.164:/root/
+scp Sanitary-Shop-Management-System-PHP.zip root@<server-ip>:/root/
 ```
 
-Agar `root` se login nahi hota to apne sudo user ka naam likhein, jaise `scp ... umair@139.162.28.164:/home/umair/`
+If root login is disabled, use your sudo username instead, for example `scp ... umair@<server-ip>:/home/umair/`.
 
-### 2. Server par login karein
+### 2. Log in to the server
 
 ```bash
-ssh root@139.162.28.164
+ssh root@<server-ip>
 ```
 
-### 3. Setup script chalao
+### 3. Run the setup script
 
 ```bash
-cd /root   # (ya jis folder mein zip bheji thi)
+cd /root   # or the folder you uploaded the zip to
 unzip -o Sanitary-Shop-Management-System-PHP.zip
 cd sanitary-shop-web/deploy
 nano ubuntu-setup.sh
 ```
 
-Script ke upar wali 3 values badlein:
+Edit the three values at the top of the script:
 
-- `APP_DB_PASS` — MySQL ke liye ek mazboot password
-- `DOMAIN_OR_IP` — agar domain hai to wo, warna `139.162.28.164` rehne dein
-- `ADMIN_PASSWORD` — pehla admin password (default `admin12345`)
+- `APP_DB_PASS` — a strong password for the MySQL app user
+- `DOMAIN_OR_IP` — your domain if you have one, otherwise your server IP
+- `ADMIN_PASSWORD` — the first admin password (default `admin12345`)
 
-Phir chalao:
+Then run:
 
 ```bash
 sudo bash ubuntu-setup.sh
 ```
 
-Ye script PHP, MySQL aur Nginx install karega, database banayega, schema import karega, aur Nginx configure karega.
+The script installs PHP, MySQL and Nginx, creates the database, imports the schema, and configures Nginx.
 
-**Zaroori — kaunsi zip lagi?** Script shuru mein hi zip ki **size + sha256 + date** print karta hai. Agar deploy folder mein purani zip pari ho to script **nayi wali** (jo baad mein upload hui) use karta hai — `/root` aur current folder mein se nayi wali chun kar. Phir bhi print ki hui size ko apni zip ki size se mila lein (nayi zip ki size har dafa batayi jati hai).
+**Important — which zip was used?** The script prints the zip's **size, sha256 and date** at the start. If an old zip is sitting in the deploy folder, the script picks the **newer** one (comparing `/root` and the current folder by modification time). Always compare the printed size with the size of the zip you uploaded.
 
-### 4. Browser mein kholein
+### 4. Open it in the browser
 
-IP-only deploy ho to:
-
-```
-http://139.162.28.164/
-```
-
-Domain + HTTPS deploy ho to:
+IP-only deployment:
 
 ```
-https://aapka-subdomain.duckdns.org/
+http://<server-ip>/
 ```
 
-Login: username `admin`, password jo `ADMIN_PASSWORD` mein likha tha. Pehli dafa password change karna lazmi hai.
+Domain + HTTPS deployment:
 
-## Domain + HTTPS (DuckDNS) — offline ke liye LAZMI
+```
+https://<your-subdomain>.duckdns.org/
+```
 
-Service Worker sirf **HTTPS ya localhost** par chalta hai. Plain HTTP IP (`http://139.162.28.164/`) par browser SW register hi nahi karta — is liye offline wahan kabhi kaam nahi karega. Free domain + free HTTPS is tarah:
+Log in with username `admin` and the password from `ADMIN_PASSWORD`. You must change the password on first login.
 
-### 1. DuckDNS par subdomain banayein (free, 2 minute)
+## Domain + HTTPS (DuckDNS) — required for offline mode
 
-1. Browser mein kholein: **https://www.duckdns.org** — GitHub ya Google se sign in karein.
-2. **Sub domains** wale box mein ek naam likhein, jaise `sanitaryshop` — poora domain banega: `sanitaryshop.duckdns.org`
-3. **add domain** dabayein.
-4. Uske neeche IP wale box mein apne server ka IP likhein: `139.162.28.164` — phir **update ip** dabayein.
-5. 1-2 minute ruk kar check karein — apne computer par PowerShell mein ye chalao:
+A Service Worker only runs on **HTTPS or localhost**. On a plain HTTP IP (`http://<server-ip>/`) the browser never registers the worker, so offline mode can never work there. A free domain and free HTTPS work like this:
+
+### 1. Create a subdomain on DuckDNS (free, 2 minutes)
+
+1. Open **https://www.duckdns.org** in your browser and sign in with GitHub or Google.
+2. In the **Sub domains** box, enter a name, for example `sanitaryshop` — the full domain becomes `sanitaryshop.duckdns.org`.
+3. Click **add domain**.
+4. In the IP box below it, enter your server's IP and click **update ip**.
+5. Wait 1–2 minutes, then verify from your computer (PowerShell):
    ```powershell
    nslookup sanitaryshop.duckdns.org
    ```
-   Jawab mein `139.162.28.164` aana chahiye. (Apna subdomain naam badal kar likhein.)
+   The answer should be your server's IP. (Use your own subdomain name.)
 
-### 2. Server par DOMAIN ke saath script chalao
+### 2. Run the script with the domain on the server
 
 ```bash
-ssh root@139.162.28.164
+ssh root@<server-ip>
 cd /root
 unzip -o Sanitary-Shop-Management-System-PHP.zip
 cd sanitary-shop-web/deploy
 DOMAIN=sanitaryshop.duckdns.org sudo -E bash ubuntu-setup.sh
 ```
 
-(`-E` zaroori hai, warna sudo `DOMAIN` bhool jata hai. Apna subdomain naam likhein.)
+(`-E` is required — without it, sudo drops the `DOMAIN` variable. Use your own subdomain name.)
 
-Script khud hi karega:
-- Nginx mein `server_name` domain par set karega
-- Certbot install karega aur **free Let's Encrypt certificate** lega (pehli dafa)
-- HTTP se HTTPS par redirect laga dega
-- Certificate pehle se ho to dobara nahi lega — purana safe rehta hai
+The script will:
+- Set `server_name` in Nginx to the domain
+- Install Certbot and obtain a **free Let's Encrypt certificate** (first time only)
+- Redirect HTTP to HTTPS
+- Keep an existing certificate instead of obtaining a new one
 
-Aakhir mein kholein: **`https://sanitaryshop.duckdns.org/`**
+Then open: **`https://sanitaryshop.duckdns.org/`**
 
-### 3. Offline test (sirf https domain par)
+### 3. Offline test (HTTPS domain only)
 
-1. `https://sanitaryshop.duckdns.org/` kholo, login karo
-2. **Ctrl+Shift+R** dabao (naya code load ho), 10 second ruko
-3. Net OFF karo → Products / POS kholo → naya product add karo, POS par sale karo → **"Offline — saved locally"** aana chahiye, badge par **"Pending sync"** dikhega
-4. Net ON karo → badge **"Synced"** ho jana chahiye
+1. Open `https://sanitaryshop.duckdns.org/`, log in
+2. Press **Ctrl+Shift+R** (loads the latest code), wait 10 seconds
+3. Turn the network OFF → open Products / POS → add a product, make a sale → you should see **"Offline — saved locally"** and the badge should show **"Pending sync"**
+4. Turn the network ON → the badge should change to **"Synced"**
 
-**Yaad rakhein:** `http://139.162.28.164/` par offline kabhi nahi chalega — ye browser ki pabandi hai, app ki kharabi nahi. Hamesha `https://` domain wala link use karein.
+**Remember:** offline mode never works on `http://<server-ip>/` — that is a browser restriction, not an app bug. Always use the `https://` domain link.
 
-## Agar kuch garbar ho
+## Troubleshooting
 
 - Nginx test: `sudo nginx -t`
 - PHP errors: `sudo tail -50 /var/log/nginx/error.log`
-- App ka data folder: `/var/www/sanitary/storage` (SQLite fallback file yahin banta hai)
-- MySQL check: `sudo mysql -e "SHOW DATABASES;"` — `sanitary_shop` nazar aana chahiye
-- Domain DNS check: `nslookup aapka-subdomain.duckdns.org` — `139.162.28.164` aana chahiye
-- Certificate dobara lena ho to: `sudo certbot --nginx -d aapka-subdomain.duckdns.org --non-interactive --agree-tos --register-unsafely-without-email --redirect`
-- Service Worker check: browser mein site kholo, **F12 → Console** — `[SW] registered, scope: https://aapka-domain/` nazar aana chahiye. Agar `registration failed` ya kuch nahi aaye to aap HTTP IP par hain — https domain use karein.
+- App data folder: `/var/www/sanitary/storage` (the SQLite fallback file is created here)
+- MySQL check: `sudo mysql -e "SHOW DATABASES;"` — `sanitary_shop` should be listed
+- Domain DNS check: `nslookup <your-subdomain>.duckdns.org` — it should return your server's IP
+- To obtain a certificate manually: `sudo certbot --nginx -d <your-subdomain>.duckdns.org --non-interactive --agree-tos --register-unsafely-without-email --redirect`
+- Service Worker check: open the site in the browser, press **F12 → Console** — you should see `[SW] registered, scope: https://<your-domain>/`. If you see `registration failed` or nothing at all, you are on the HTTP IP — use the HTTPS domain instead.
 
-## Zaroori baat
+## Important notes
 
-- `storage/config.local.php` mein database password hai — ye file kabhi GitHub par public repo mein na dalain.
-- Default admin password pehle login par change kar lein.
-- **Database password (`APP_DB_PASS`) deploy ke baad na badlein** — script har deploy par config dobara likhta hai, is liye password tab hi badlein jab dobara deploy karna ho, aur dono jagah (MySQL + script) ek jaisa rakhein.
+- `storage/config.local.php` holds the database password — never commit it to a public repository.
+- Change the default admin password on first login.
+- **Do not change the database password (`APP_DB_PASS`) after deploying** — the script rewrites the config on every deploy, so only change the password when you are about to deploy again, and keep it identical in MySQL and in the script.
